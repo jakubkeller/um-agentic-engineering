@@ -24,7 +24,7 @@ for common failure recovery.
 
 ## Usage
 
-Once installed, both skills are available from Kiro's chat in **any**
+Once installed, all three skills are available from Kiro's chat in **any**
 repository — nothing to import or configure per-repo:
 
 - `/repo-snapshot` — summarizes the current repo: branch, status, recent
@@ -60,10 +60,21 @@ repository — nothing to import or configure per-repo:
   artifact is actually intact and published for that exact repository
   before adopting it, and falls straight back to a local rebuild if
   anything about that isn't true.
+- `work-intake`: ask it to assess a real Azure DevOps Product Backlog
+  Item/User Story, Bug, or Task before starting work on it (e.g. "is PBI
+  12345 ready", "assess bug 67890", or paste the work item's own link).
+  Retrieves the item through the Azure CLI and reports type-specific
+  missing or empty fields and linked prerequisites as findings,
+  referencing the item's own id/title/URL and clearly separating Azure
+  DevOps's verified facts from the skill's own qualitative judgment of
+  whether present content actually satisfies a criterion. Requires the
+  [Azure CLI](https://learn.microsoft.com/cli/azure/) (`az`, already
+  `az login`'d); see [docs/SETUP.md](docs/SETUP.md).
 
-Both skills are read-only (`install-hooks` only ever touches a
+All three skills are read-only (`install-hooks` only ever touches a
 repository's own local, untracked Git hooks, coexisting with any existing
-hook content such as Husky's rather than replacing it).
+hook content such as Husky's rather than replacing it; `work-intake` only
+ever calls `az boards work-item show`, never a write/update/create verb).
 
 You shouldn't need to discover `repository-context` yourself the first
 time: a steering file (`toolkit/steering/repository-context-awareness.md`)
@@ -88,6 +99,8 @@ there yet, so the cache keeps catching up on its own after that.
 - `scripts/smoke-test.sh` — repeatable, automated, fully-offline verification.
 - `scripts/repo-context-smoke-test.sh` — same, for the `repository-context`
   skill's `repo-context.sh`.
+- `scripts/work-intake-smoke-test.sh`: same, for the `work-intake` skill's
+  `work-intake.sh`.
 - `docs/` — setup, troubleshooting, and the PBIs this toolkit was built from.
 
 ## Why

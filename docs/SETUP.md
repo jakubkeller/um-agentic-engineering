@@ -41,6 +41,14 @@ too, just without requiring the IDE.
   repository's already-published baseline instead of rebuilding one
   locally. Without it, that step is simply skipped and the toolkit falls
   back to a local rebuild exactly as it would anyway.
+- **Required for `work-intake`:** the same [Azure CLI](https://learn.microsoft.com/cli/azure/)
+  (`az`, with `az login` already done), since that skill has no local
+  fallback: it exists specifically to retrieve a real Azure DevOps work
+  item. The `azure-devops` CLI extension is added automatically
+  (`az extension add --name azure-devops`) the first time it's needed if
+  it isn't already present; nothing else is installed or configured on
+  your behalf. Every other skill in this toolkit works with no Azure CLI
+  at all.
 
 **Native Windows (PowerShell/cmd, no WSL) is not supported.** `agentic-eng`
 is a bash script and the auto-PATH step writes to `~/.zshrc`/`~/.bashrc` —
@@ -134,6 +142,7 @@ your real `~/.kiro`:
 ```sh
 ./scripts/smoke-test.sh
 ./scripts/repo-context-smoke-test.sh
+./scripts/work-intake-smoke-test.sh
 ```
 
 The first confirms: install, idempotent re-install, version reporting (both
@@ -176,6 +185,28 @@ still surfacing on top of an adopted baseline, never hidden by it; and
 the whole thing working with zero flags, auto-detecting the feed,
 package, and organization straight from a repository's own committed
 pipeline and `origin` remote.
+
+The third exercises `work-intake`'s `work-intake.sh` directly (no install
+needed), against a fake `az` CLI backed by flat-file fixtures rather than
+a live Azure DevOps connection: a real PBI, Bug, and Task each assessed
+through the same shared retrieval-and-reporting path and recognized as
+their own type; type-specific missing/empty fields reported as findings
+(a Bug's missing Environment field, a Task's empty Description); a
+linked item reported accessible with real evidence when it resolves, and
+explicitly flagged (with Azure DevOps's own error text, never a
+fabricated reason) when it doesn't; an unsupported work item type
+reported as such rather than evaluated against a guessed-at rubric; a
+relation-backed criterion (e.g. a Task's Prerequisites) with zero
+matching links reported as `missing` without a fabricated finding, since
+having no prerequisites can be entirely legitimate; `show` reporting the
+same facts as `assess` but never a finding judgment; a pasted work item
+URL (both the on-prem Azure DevOps Server form and the `dev.azure.com`
+cloud form) resolving its organization and id with no `--org` flag
+needed; HTML field content sanitized to plain text; the Azure CLI
+missing entirely, and its `azure-devops` extension missing both when it
+can and can't be added automatically, each reported with a specific,
+actionable reason; and a static check that the script contains no
+work-item write/update/create/delete call anywhere.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:
@@ -244,6 +275,19 @@ which this repo's own dev environment doesn't have. Do this once, manually:
    `status` reports `ctx:cache_source=published`. This is the one piece
    of the whole feature neither smoke test can exercise, since it's the
    actual network call to Azure Artifacts.
+8. With the Azure CLI installed and logged in against a real Azure
+   DevOps organization, pick one real Product Backlog Item/User Story,
+   one real Bug, and one real Task you have access to and, for each, type
+   `/work-intake` and ask it to assess that item (an id plus `--org`, or
+   just paste the item's own link). Confirm each reports
+   `item:type_supported=yes` with the matching `item:canonical_type`, the
+   item's real title/state/url, and a `CRITERION`/`FIELD-TEXT`/`FINDING`
+   breakdown that actually reflects that item's real field content, not a
+   fixture. If any of the three has a parent, predecessor, or related
+   link, confirm it's reported with that linked item's real
+   type/title/state. This is the one piece of the whole feature neither
+   smoke test can exercise, since it's the actual network call to Azure
+   DevOps's Work Item Tracking REST API.
 
 ## Uninstall
 
