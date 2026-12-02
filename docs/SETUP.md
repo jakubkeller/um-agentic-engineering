@@ -277,9 +277,10 @@ which this repo's own dev environment doesn't have. Do this once, manually:
    actual network call to Azure Artifacts.
 8. With the Azure CLI installed and logged in against a real Azure
    DevOps organization, pick one real Product Backlog Item/User Story,
-   one real Bug, and one real Task you have access to and, for each, type
-   `/work-intake` and ask it to assess that item (an id plus `--org`, or
-   just paste the item's own link). Confirm each reports
+   one real Bug, and one real Task you have access to and, for each, run
+   `work-intake.sh assess <id-or-link>` directly from this skill's
+   installed directory (an id plus `--org`, or just the item's own
+   link). Confirm each reports
    `item:type_supported=yes` with the matching `item:canonical_type`, the
    item's real title/state/url, and a `CRITERION`/`FIELD-TEXT`/`FINDING`
    breakdown that actually reflects that item's real field content, not a

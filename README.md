@@ -60,16 +60,14 @@ repository — nothing to import or configure per-repo:
   artifact is actually intact and published for that exact repository
   before adopting it, and falls straight back to a local rebuild if
   anything about that isn't true.
-- `work-intake`: ask it to assess a real Azure DevOps Product Backlog
-  Item/User Story, Bug, or Task before starting work on it (e.g. "is PBI
-  12345 ready", "assess bug 67890", or paste the work item's own link).
-  Retrieves the item through the Azure CLI and reports type-specific
-  missing or empty fields and linked prerequisites as findings,
-  referencing the item's own id/title/URL and clearly separating Azure
-  DevOps's verified facts from the skill's own qualitative judgment of
-  whether present content actually satisfies a criterion. Requires the
-  [Azure CLI](https://learn.microsoft.com/cli/azure/) (`az`, already
-  `az login`'d); see [docs/SETUP.md](docs/SETUP.md).
+- `work-intake`: given a real Azure DevOps Product Backlog Item/User
+  Story, Bug, or Task, retrieves it through the Azure CLI and reports
+  type-specific missing or empty fields and linked prerequisites as
+  findings, referencing the item's own id/title/URL and clearly
+  separating Azure DevOps's verified facts from the skill's own
+  qualitative judgment of whether present content actually satisfies a
+  criterion. Requires the [Azure CLI](https://learn.microsoft.com/cli/azure/)
+  (`az`, already `az login`'d); see [docs/SETUP.md](docs/SETUP.md).
 
 All three skills are read-only (`install-hooks` only ever touches a
 repository's own local, untracked Git hooks, coexisting with any existing
