@@ -28,10 +28,22 @@ onto a workstation.
   `post-commit`/`post-merge`/`post-checkout` hook triggers a bounded,
   backgrounded `refresh` (never a watcher or daemon) so the cache doesn't
   go stale between questions, coexisting with any existing hook content
-  (Husky included) instead of overwriting it. A
+  (Husky included) instead of overwriting it. Also contains `work-intake`
+  (PBI 297921: a type-aware, source-linked Azure DevOps readiness
+  assessment for a Product Backlog Item/User Story, Bug, or Task, through
+  one shared retrieval-and-reporting path driven by a plain-text
+  per-type rubric, `rubric.conf`, rather than separate logic per type).
+  It's read-only end to end (the only Azure DevOps calls it ever makes
+  are `az boards work-item show` and the `azure-devops` CLI extension's
+  own `list`/`add`), and it reports missing, empty, or inaccessible
+  fields and linked prerequisites as findings without guessing at
+  content that isn't there, always distinguishing Azure DevOps's own
+  verified facts from the skill's labeled qualitative assessment of
+  whether present content actually satisfies a criterion. A
   skill's folder may also hold a companion deterministic script alongside
-  its `SKILL.md` (see `repository-context/repo-context.sh`) when its logic
-  needs to be testable, not just prose a Kiro agent follows — `agentic-eng`
+  its `SKILL.md` (see `repository-context/repo-context.sh` and
+  `work-intake/work-intake.sh`) when its logic needs to be testable, not
+  just prose a Kiro agent follows; `agentic-eng`
   copies and caches a skill's whole folder, so this needs no installer
   changes. Every skill here must also pass `agentic-eng`'s pre-activation
   validation (frontmatter `name:` matches the folder, non-empty
