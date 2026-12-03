@@ -68,6 +68,10 @@ if [ "${1:-}" = "extension" ] && [ "${2:-}" = "add" ]; then
   exit 0
 fi
 if [ "${1:-}" = "boards" ] && [ "${2:-}" = "work-item" ] && [ "${3:-}" = "show" ]; then
+  if [ "${FAKE_AZ_NOT_LOGGED_IN:-0}" = "1" ]; then
+    echo "ERROR: Please run 'az login' to setup account." >&2
+    exit 1
+  fi
   shift 3
   id="" query="" fmt="tsv"
   while [ $# -gt 0 ]; do
@@ -220,6 +224,16 @@ RUN_EXIT=$?
 [ "$RUN_EXIT" -eq 0 ] && [ -f "$EXTSTATE/added" ] && [ "$(item_field status)" = "ok" ] \
   && ok "a missing azure-devops extension is added automatically (az extension add), then the request proceeds" \
   || bad "work-intake.sh should have auto-added the missing extension and proceeded: $RUN_OUT"
+
+#############################################################################
+echo "--- scenario: az CLI present but not signed in to Azure DevOps ---"
+#############################################################################
+RUN_OUT="$(FAKE_AZ_NOT_LOGGED_IN=1 FAKE_AZ_FIXTURES="$FIXTURES" bash "$WORK_INTAKE" show 5001 --org "https://dev.azure.com/org" 2>&1)"
+RUN_EXIT=$?
+[ "$RUN_EXIT" -ne 0 ] && [ "$(item_field status)" = "unavailable" ] && [ "$(item_field reason)" = "azure-cli-not-logged-in" ] \
+  && printf '%s' "$RUN_OUT" | grep -q "az login" \
+  && ok "az present but not signed in is reported as unavailable/azure-cli-not-logged-in with the fix spelled out" \
+  || bad "not-signed-in az should have reported unavailable/azure-cli-not-logged-in: $RUN_OUT"
 
 #############################################################################
 echo "--- scenario: nonexistent/inaccessible work item id reported with az's real error text ---"

@@ -193,6 +193,19 @@ az_last_err() {
   if [ -n "$v" ]; then printf '%s' "$v"; else printf 'no further detail from az'; fi
 }
 
+# az_err_is_login_required: true when az's own last error text is the
+# generic "not signed in" message it prints for any command needing
+# credentials it doesn't have. Detected by matching az's own stable
+# wording after a real call fails, not by a separate, speculative
+# pre-check like `az account show`: a session authenticated only through
+# a PAT (`az devops login`, or $AZURE_DEVOPS_EXT_PAT) can be perfectly
+# valid for this command while never having run `az login` at all, so a
+# pre-check keyed on general Azure CLI login would misreport it as
+# logged out.
+az_err_is_login_required() {
+  printf '%s' "$(az_last_err)" | grep -qi "az login"
+}
+
 # run_az_show <org> <id> <jmespath-query> <output-format> [extra az args...]
 # The one place this script ever calls `az boards work-item show` (a read
 # verb): every retrieval function below goes through this, so the
@@ -387,8 +400,13 @@ run_report() {
 
   if ! fetch_header "$org" "$id"; then
     printf 'item:status=unavailable\n'
-    printf 'item:reason=ado-request-failed\n'
-    warn "Azure DevOps request failed for work item $id: $(az_last_err)"
+    if az_err_is_login_required; then
+      printf 'item:reason=azure-cli-not-logged-in\n'
+      warn "Azure CLI is not signed in for Azure DevOps. Run 'az login' (or 'az devops login' if this organization uses a PAT instead) and retry."
+    else
+      printf 'item:reason=ado-request-failed\n'
+      warn "Azure DevOps request failed for work item $id: $(az_last_err)"
+    fi
     return 1
   fi
 

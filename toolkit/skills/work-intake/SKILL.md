@@ -46,14 +46,15 @@ through ADO itself.
 3. Read `item:status`:
    - `unavailable`: report `item:reason` to the engineer plainly and stop.
      Don't retry blindly or guess at a cause beyond what's printed.
-     For `az-cli-missing` or `azure-devops-extension-unavailable`
-     specifically, give the fix in that same message
-     (`az extension add --name azure-devops`, or installing/`az login`
-     for the CLI itself) rather than making them go find it. For
-     `no-organization-given`, ask for the organization URL or the full
-     work item link. For `ado-request-failed`, relay the warning's own
-     az error text (e.g. a real "does not exist, or you do not have
-     permissions" message) rather than inventing a reason.
+     For `az-cli-missing`, `azure-devops-extension-unavailable`, or
+     `azure-cli-not-logged-in` specifically, give the fix in that same
+     message (installing the CLI, `az extension add --name
+     azure-devops`, or `az login`/`az devops login`) rather than making
+     them go find it. For `no-organization-given`, ask for the
+     organization URL or the full work item link. For
+     `ado-request-failed`, relay the warning's own az error text (e.g. a
+     real "does not exist, or you do not have permissions" message)
+     rather than inventing a reason.
    - `ok`: continue. Always state the item's `id`, `type`, `title`,
      `state`, and `url` back to the engineer early in the report. That
      is what "references the original ADO item" means in practice.
