@@ -205,8 +205,16 @@ cloud form) resolving its organization and id with no `--org` flag
 needed; HTML field content sanitized to plain text; the Azure CLI
 missing entirely, and its `azure-devops` extension missing both when it
 can and can't be added automatically, each reported with a specific,
-actionable reason; and a static check that the script contains no
-work-item write/update/create/delete call anywhere.
+actionable reason; a static check that the script contains no
+work-item write/update/create/delete call anywhere; and, for QA Effort
+(PBI 297924): a positive value with non-Gherkin Acceptance Criteria
+text flagged with a suggested Given/When/Then example, the same text
+left unflagged once it already has that structure, a zero value never
+imposing the check at all, a non-numeric value classified as invalid
+rather than silently treated as zero, a value absent from the item
+classified as missing for the same reason, and the bundled default
+rubric (QA Effort not yet mapped to a real field) reporting that plainly
+rather than guessing one.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:
@@ -289,6 +297,16 @@ which this repo's own dev environment doesn't have. Do this once, manually:
    type/title/state. This is the one piece of the whole feature neither
    smoke test can exercise, since it's the actual network call to Azure
    DevOps's Work Item Tracking REST API.
+9. Once a real QA Effort field is confirmed for your organization (PBI
+   297924 leaves this unmapped by default; the bundled `rubric.conf`
+   ships `QA_EFFORT_FIELD|Product Backlog Item|-`), point `--rubric` at
+   a copy with that field filled in and, against one real Product
+   Backlog Item with a positive QA Effort set and non-Gherkin
+   Acceptance Criteria text, confirm `work-intake.sh assess` reports
+   `item:qa_effort_status=positive` with the real value, `gherkin=no` on
+   the Acceptance Criteria `CRITERION` line, and a matching
+   `untestable-gherkin` finding with a suggested example. This can only
+   be exercised against a real field mapping, never the bundled default.
 
 ## Uninstall
 

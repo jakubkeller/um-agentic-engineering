@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # work-intake.sh: deterministic Azure DevOps work item retrieval and
 # type-aware readiness reporting for the `work-intake` Kiro skill (see
-# SKILL.md in this same directory). PBI 297921.
+# SKILL.md in this same directory). PBI 297921, extended by PBI 297924
+# with QA Effort interpretation and Gherkin-testability checking for
+# Product Backlog Item's Acceptance Criteria.
 #
 # Usage:
 #   work-intake.sh show   <id-or-work-item-url> [--org <url>] [--rubric <path>]
@@ -105,6 +107,21 @@ canonical_type_for() {
 criteria_for_type() {
   local rubric="$1" ctype="$2"
   awk -F'|' -v t="$ctype" '$1=="CRITERION" && $2==t { print $3 "|" $4 "|" $5 }' "$rubric"
+}
+
+# qa_effort_field_for_type <rubric_file> <canonical_type>: prints the
+# configured QA Effort field and returns 0, or returns 1 and prints
+# nothing if <canonical_type> has no QA_EFFORT_FIELD row at all (PBI
+# 297924 applies to Product Backlog Item only; a type with no row is
+# simply never evaluated for QA Effort). A row whose field is the
+# literal '-' is itself a real, intentional result ("configured as not
+# yet mapped"), distinct from no row existing at all.
+qa_effort_field_for_type() {
+  local rubric="$1" ctype="$2"
+  awk -F'|' -v t="$ctype" '
+    $1=="QA_EFFORT_FIELD" && $2==t { print $3; found=1; exit }
+    END { exit (found ? 0 : 1) }
+  ' "$rubric"
 }
 
 valid_field_name() {
@@ -288,6 +305,44 @@ truncate_text() {
   fi
 }
 
+# classify_qa_effort_value <raw>: sets QA_EFFORT_STATUS to "zero",
+# "positive", or "invalid", and QA_EFFORT_VALUE to the parsed number
+# when there is one. Only a plain non-negative number (optionally
+# decimal) is ever accepted; anything else, including blank text, a
+# range, or a word like "TBD", is "invalid" rather than guessed at.
+# PBI 297924 requires missing/invalid QA Effort to never be treated as
+# zero, so this never collapses the two.
+QA_EFFORT_STATUS=""
+QA_EFFORT_VALUE=""
+classify_qa_effort_value() {
+  local raw
+  raw="$(printf '%s' "$1" | tr -d '[:space:]')"
+  if [[ "$raw" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    QA_EFFORT_VALUE="$raw"
+    if awk -v n="$raw" 'BEGIN { exit !(n + 0 == 0) }'; then
+      QA_EFFORT_STATUS="zero"
+    else
+      QA_EFFORT_STATUS="positive"
+    fi
+  else
+    QA_EFFORT_STATUS="invalid"
+    QA_EFFORT_VALUE=""
+  fi
+}
+
+# looks_like_gherkin <text>: a deterministic, confirmed-fact check for
+# the presence of Gherkin's own Given/When/Then structure keywords
+# (case-insensitive, whole words), never a judgment about whether the
+# scenario is actually well-formed, complete, or correct. That
+# qualitative read is the work-intake skill's job on top of this fact
+# (see SKILL.md), exactly as with every other criterion's field text.
+looks_like_gherkin() {
+  local text="$1"
+  printf '%s' "$text" | grep -qiE '\bgiven\b' \
+    && printf '%s' "$text" | grep -qiE '\bwhen\b' \
+    && printf '%s' "$text" | grep -qiE '\bthen\b'
+}
+
 relation_kind_label() {
   case "$1" in
     System.LinkTypes.Hierarchy-Reverse) printf 'Parent' ;;
@@ -451,6 +506,34 @@ run_report() {
 
   [ -n "$ctype" ] || return 0
 
+  # QA Effort (PBI 297924): computed once per item, ahead of the
+  # criteria loop below, so the Acceptance Criteria criterion can gate
+  # its Gherkin-testability check on QA_EFFORT_STATUS. A type with no
+  # QA_EFFORT_FIELD row at all (every type except Product Backlog Item
+  # today) is left entirely unreported, not reported as missing.
+  QA_EFFORT_STATUS=""
+  QA_EFFORT_VALUE=""
+  local qa_field=""
+  if qa_field="$(qa_effort_field_for_type "$rubric" "$ctype")"; then
+    if [ "$qa_field" = "-" ]; then
+      QA_EFFORT_STATUS="not_configured"
+    elif has_field_key "$qa_field" && fetch_field_value "$org" "$id" "$qa_field" \
+         && [ -n "$(printf '%s' "$FIELD_VALUE" | tr -d '[:space:]')" ]; then
+      classify_qa_effort_value "$FIELD_VALUE"
+    else
+      QA_EFFORT_STATUS="missing"
+    fi
+    printf 'item:qa_effort_status=%s\n' "$QA_EFFORT_STATUS"
+    [ -n "$QA_EFFORT_VALUE" ] && printf 'item:qa_effort_value=%s\n' "$QA_EFFORT_VALUE"
+    if [ "$mode" = "assess" ]; then
+      case "$QA_EFFORT_STATUS" in
+        missing|invalid)
+          printf 'FINDING severity=blocking criterion=QA Effort reason=qa-effort-%s field=%s\n' "$QA_EFFORT_STATUS" "$qa_field"
+          ;;
+      esac
+    fi
+  fi
+
   local name field relkinds status value matched k
   while IFS='|' read -r name field relkinds; do
     [ -n "$name" ] || continue
@@ -472,7 +555,15 @@ run_report() {
       else
         status="missing"
       fi
-      printf 'CRITERION name=%s type=%s basis=field field=%s status=%s\n' "$name" "$ctype" "$field" "$status"
+      local gherkin=""
+      if [ "$status" = "present" ] && [ "$name" = "Acceptance Criteria" ]; then
+        if looks_like_gherkin "$value"; then gherkin="yes"; else gherkin="no"; fi
+      fi
+      if [ -n "$gherkin" ]; then
+        printf 'CRITERION name=%s type=%s basis=field field=%s status=%s gherkin=%s\n' "$name" "$ctype" "$field" "$status" "$gherkin"
+      else
+        printf 'CRITERION name=%s type=%s basis=field field=%s status=%s\n' "$name" "$ctype" "$field" "$status"
+      fi
       if [ "$status" = "present" ]; then
         printf '>>>FIELD-TEXT>>> name=%s field=%s\n' "$name" "$field"
         printf '%s\n' "$(truncate_text "$value")"
@@ -484,6 +575,19 @@ run_report() {
             printf 'FINDING severity=blocking criterion=%s reason=field-%s field=%s\n' "$name" "$status" "$field"
             ;;
         esac
+        # Gherkin testability only ever gates on a positive QA Effort
+        # (PBI 297924): QA Effort=0 must not impose this on top of the
+        # plain presence check above, and an unconfirmed/missing QA
+        # Effort is reported on its own above rather than guessed into
+        # either direction here.
+        if [ "$gherkin" = "no" ] && [ "$QA_EFFORT_STATUS" = "positive" ]; then
+          printf 'FINDING severity=blocking criterion=%s reason=untestable-gherkin field=%s\n' "$name" "$field"
+          printf '>>>SUGGESTED-GHERKIN>>> name=%s\n' "$name"
+          printf 'Given <the starting state or precondition>\n'
+          printf 'When <the action a user or the system takes>\n'
+          printf 'Then <the expected, observable result>\n'
+          printf '<<<SUGGESTED-GHERKIN<<<\n'
+        fi
       fi
     else
       matched=0
@@ -554,8 +658,9 @@ cmd_rubric() {
   fi
   printf 'rubric:path=%s\n' "$rubric"
   awk -F'|' '
-    $1=="ALIAS"     { printf "ALIAS raw=\"%s\" canonical=\"%s\"\n", $2, $3 }
-    $1=="CRITERION" { printf "CRITERION type=\"%s\" name=\"%s\" field=\"%s\" relation_kinds=\"%s\"\n", $2, $3, $4, $5 }
+    $1=="ALIAS"           { printf "ALIAS raw=\"%s\" canonical=\"%s\"\n", $2, $3 }
+    $1=="CRITERION"       { printf "CRITERION type=\"%s\" name=\"%s\" field=\"%s\" relation_kinds=\"%s\"\n", $2, $3, $4, $5 }
+    $1=="QA_EFFORT_FIELD" { printf "QA_EFFORT_FIELD type=\"%s\" field=\"%s\"\n", $2, $3 }
   ' "$rubric"
 }
 

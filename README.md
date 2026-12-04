@@ -66,7 +66,12 @@ repository — nothing to import or configure per-repo:
   findings, referencing the item's own id/title/URL and clearly
   separating Azure DevOps's verified facts from the skill's own
   qualitative judgment of whether present content actually satisfies a
-  criterion. Requires the [Azure CLI](https://learn.microsoft.com/cli/azure/)
+  criterion. For a Product Backlog Item with a confirmed positive QA
+  Effort, also checks that its Acceptance Criteria actually contains
+  testable Given/When/Then structure, flagging it with a suggested
+  example when it doesn't; a confirmed zero never imposes that check,
+  and a missing or invalid QA Effort is its own reported gap, never
+  treated as zero. Requires the [Azure CLI](https://learn.microsoft.com/cli/azure/)
   (`az`, already `az login`'d); see [docs/SETUP.md](docs/SETUP.md).
 
 All three skills are read-only (`install-hooks` only ever touches a
