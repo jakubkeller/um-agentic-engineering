@@ -1,9 +1,9 @@
 ---
 name: work-intake
-description: Use when assessing whether an Azure DevOps work item (Product Backlog Item/User Story, Bug, or Task) is ready for engineering work to begin, e.g. "is this PBI ready", "assess bug 12345", "check readiness of task 67890 before I start", "review this ADO work item". Retrieves the real work item through the az CLI (read-only, never writes back) and reports type-specific missing or empty fields and linked prerequisites as actionable findings, always distinguishing Azure DevOps's own verified facts from this skill's qualitative assessment of whether present content actually satisfies a criterion.
+description: Use when assessing whether an Azure DevOps work item (Product Backlog Item/User Story, Bug, or Task) is ready for engineering work to begin, e.g. "is this PBI ready", "assess bug 12345", "check readiness of task 67890 before I start", "review this ADO work item". Retrieves the real work item through the az CLI (read-only, never writes back) and reports type-specific missing or empty fields, QA Effort and Gherkin-testability gaps on a Product Backlog Item's Acceptance Criteria, and linked prerequisites as actionable findings, always distinguishing Azure DevOps's own verified facts from this skill's qualitative assessment of whether present content actually satisfies a criterion.
 metadata:
   author: um-agentic-engineering
-  version: 1.0.0
+  version: 1.1.0
 ---
 
 # Work Intake
@@ -11,7 +11,8 @@ metadata:
 Produce a type-aware, source-linked readiness assessment for one real Azure
 DevOps work item: a Product Backlog Item (or User Story), a Bug, or a
 Task, using one shared retrieval-and-reporting skill rather than separate
-logic per type. PBI 297921.
+logic per type. PBI 297921, extended by PBI 297924 with QA Effort
+interpretation and Gherkin-testability checking.
 
 This skill never changes the work item it's assessing. It has no
 update/create/delete path anywhere, and nothing in these steps ever asks
@@ -93,37 +94,77 @@ through ADO itself.
      content and the `LINK` lines, whether that's worth calling out, and
      if you do, label it as your own assessment, never as a tool-verified
      gap.
-6. For each `LINK` line: `accessible=yes` entries are confirmed facts
+6. Read `item:qa_effort_status` (printed only for a Product Backlog
+   Item/User Story once a real QA Effort field is mapped in the rubric;
+   PBI 297924):
+   - `not_configured`: the rubric has no real QA Effort field mapped yet
+     (it ships as `-` until confirmed). Say so plainly if the engineer
+     asks about QA Effort specifically; never guess a value, and never
+     apply step 7's Gherkin check without it.
+   - `missing` or `invalid`: the script already emitted a matching
+     `FINDING severity=blocking criterion=QA Effort`. Relay it as a
+     **confirmed** fact and never substitute either state for `zero`:
+     a blank or unparseable QA Effort means nobody has actually
+     confirmed whether Gherkin-level rigor is needed here, which is a
+     different, more open gap than a confirmed zero.
+   - `zero`: a legitimate, confirmed value (`item:qa_effort_value=0`).
+     Apply no QA-specific Gherkin requirement on this basis alone; judge
+     the Acceptance Criteria criterion the normal way (step 5), and
+     ordinary engineering tests remain expected regardless.
+   - `positive`: `item:qa_effort_value` names the real number. Continue
+     to step 7 for the Acceptance Criteria criterion specifically.
+7. When, and only when, `item:qa_effort_status=positive`, the Acceptance
+   Criteria `CRITERION` line carries an extra `gherkin=yes|no` fact: a
+   confirmed, deterministic check for literal Given/When/Then wording in
+   the field text, never a judgment about whether the scenario is
+   actually well-formed or correct.
+   - `gherkin=yes`: the script found that structure. Still apply your
+     own judgment (step 5) to whether the scenario's real content is
+     testable and correct; the keyword check alone doesn't guarantee
+     that.
+   - `gherkin=no`: the script already emitted a matching `FINDING
+     severity=blocking criterion=Acceptance Criteria
+     reason=untestable-gherkin`, plus a `>>>SUGGESTED-GHERKIN>>>` block
+     with a generic Given/When/Then template. Relay the finding, and
+     turn that template into a concrete, actionable example grounded in
+     this item's own real content (its Objective/Scope/Expected
+     Behavior text), never a generic placeholder copied verbatim.
+   When `item:qa_effort_status` is `zero`, `missing`, `invalid`, or
+   `not_configured`, never raise this kind of finding on Acceptance
+   Criteria; only a confirmed positive QA Effort triggers it.
+8. For each `LINK` line: `accessible=yes` entries are confirmed facts
    (the linked item's real type/title/state); report `accessible=no`
    entries as explicitly flagged with the reason given. Never silently
    drop one, and never guess at an explanation beyond what's printed.
-7. Compose the report with those two kinds of content kept visibly
+9. Compose the report with those two kinds of content kept visibly
    separate throughout: confirmed fact vs. your own assessment. Never
    blend them into one unlabeled claim. List every missing/empty
    required field as an actionable finding naming the real ADO field
    (e.g. "Acceptance Criteria (Microsoft.VSTS.Common.AcceptanceCriteria)
-   is empty; add before implementation starts"), and list every link
-   found, accessible or not.
-8. If the goal is just to see the raw retrieval (e.g. debugging the
-   integration itself, or wanting the field text without a readiness
-   framing), run `show` instead of `assess`. It's the identical retrieval
-   and `CRITERION`/`FIELD-TEXT`/`LINK` output; it just never prints a
-   `FINDING` line.
-9. To see exactly which Azure DevOps field each criterion currently maps
-   to (useful once this project's actual field mapping has been
-   confirmed and the bundled rubric has been customized for it; PBI
-   297921 explicitly leaves "confirmed work-item field mapping" as an
-   open dependency, and `<that-dir>/rubric.conf` is where that mapping
-   lives), run:
-   ```
-   bash <that-dir>/work-intake.sh rubric
-   ```
+   is empty; add before implementation starts"), list every untestable
+   or missing/invalid QA Effort finding the same way, and list every
+   link found, accessible or not.
+10. If the goal is just to see the raw retrieval (e.g. debugging the
+    integration itself, or wanting the field text without a readiness
+    framing), run `show` instead of `assess`. It's the identical
+    retrieval and `CRITERION`/`FIELD-TEXT`/`LINK` output (including the
+    `gherkin=` fact and `item:qa_effort_status`); it just never prints a
+    `FINDING` line.
+11. To see exactly which Azure DevOps field each criterion, and QA
+    Effort, currently map to (useful once this project's actual field
+    mapping has been confirmed and the bundled rubric has been
+    customized for it; PBI 297921 and PBI 297924 both explicitly leave
+    their respective field mappings as an open dependency, and
+    `<that-dir>/rubric.conf` is where both mappings live), run:
+    ```
+    bash <that-dir>/work-intake.sh rubric
+    ```
 
 ## Readiness rubric (default, see `rubric.conf` for the authoritative version)
 
 | Type | Criteria |
 |---|---|
-| Product Backlog Item / User Story | Objective, Scope, Expected Behavior, Acceptance Criteria |
+| Product Backlog Item / User Story | Objective, Scope, Expected Behavior, Acceptance Criteria (Gherkin-testability gated on a confirmed positive QA Effort, see steps 6-7) |
 | Bug | Expected/Actual Result, Reproduction Steps, Environment, Evidence |
 | Task | Technical Objective, Prerequisites, Completion |
 
@@ -150,9 +191,17 @@ through ADO itself.
   type. There's no separate PBI/Bug/Task implementation to keep in
   sync.
 - `rubric.conf` next to `work-intake.sh` is the one place the
-  field/relation mapping lives; point `--rubric <path>` or
-  `$AGENTIC_WORK_INTAKE_RUBRIC` at a project-specific copy once a
-  project's real mapping is confirmed, rather than editing
-  `work-intake.sh` itself.
+  field/relation mapping, and the QA Effort field mapping, both live;
+  point `--rubric <path>` or `$AGENTIC_WORK_INTAKE_RUBRIC` at a
+  project-specific copy once a project's real mapping is confirmed,
+  rather than editing `work-intake.sh` itself.
+- QA Effort (PBI 297924) only ever gates whether the Acceptance Criteria
+  criterion also needs testable Given/When/Then structure; a zero,
+  missing, invalid, or not-yet-configured QA Effort never removes the
+  plain presence check that criterion already gets from step 5, and
+  Task's and Bug's criteria are never affected by QA Effort at all.
+- Nothing about QA Effort is ever written back to Azure DevOps either;
+  it's read the same way every other field is, through the same
+  `az boards work-item show` call.
 - Run `bash <that-dir>/work-intake.sh --help` for the full command
   surface (`show`, `assess`, `rubric`).

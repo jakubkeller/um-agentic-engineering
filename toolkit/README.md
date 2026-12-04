@@ -39,7 +39,13 @@ onto a workstation.
   fields and linked prerequisites as findings without guessing at
   content that isn't there, always distinguishing Azure DevOps's own
   verified facts from the skill's labeled qualitative assessment of
-  whether present content actually satisfies a criterion. A
+  whether present content actually satisfies a criterion. PBI 297924
+  extends it with QA Effort interpretation for a Product Backlog Item:
+  a confirmed positive QA Effort value requires its Acceptance Criteria
+  to actually contain testable Given/When/Then structure (flagged, with
+  a suggested example, when it doesn't), a confirmed zero never imposes
+  that extra check, and a missing or invalid QA Effort is reported as
+  its own gap rather than ever being treated as zero. A
   skill's folder may also hold a companion deterministic script alongside
   its `SKILL.md` (see `repository-context/repo-context.sh` and
   `work-intake/work-intake.sh`) when its logic needs to be testable, not

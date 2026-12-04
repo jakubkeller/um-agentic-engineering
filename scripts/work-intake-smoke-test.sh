@@ -177,6 +177,55 @@ printf '8001\tIssue\tSome issue\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$FI
 printf 'System.Title\n' > "$FIXTURES/8001/keys.txt"
 
 #############################################################################
+echo "--- fixtures: 5010-5014 PBI QA Effort states (PBI 297924) ---"
+#############################################################################
+QA_FIELD="Custom.QAEffort"
+TEST_RUBRIC="$(new_tmp_dir)/rubric.conf"
+sed "s#^QA_EFFORT_FIELD|Product Backlog Item|-\$#QA_EFFORT_FIELD|Product Backlog Item|$QA_FIELD#" \
+  "$REPO_DIR/toolkit/skills/work-intake/rubric.conf" > "$TEST_RUBRIC"
+grep -q "^QA_EFFORT_FIELD|Product Backlog Item|$QA_FIELD\$" "$TEST_RUBRIC" \
+  || { echo "FATAL: could not build a test rubric with QA_EFFORT_FIELD overridden" >&2; exit 1; }
+
+# 5010: QA Effort positive, Acceptance Criteria present but not Gherkin-shaped.
+mkdir -p "$FIXTURES/5010/fields"
+printf '5010\tProduct Backlog Item\tPositive QA Effort, prose AC\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$FIXTURES/5010/header.tsv"
+printf 'System.Title\nSystem.Description\nMicrosoft.VSTS.Common.AcceptanceCriteria\n%s\n' "$QA_FIELD" > "$FIXTURES/5010/keys.txt"
+printf 'Users need X so that Y.' > "$FIXTURES/5010/fields/System.Description.txt"
+printf 'The report must be accurate and complete.' > "$FIXTURES/5010/fields/Microsoft.VSTS.Common.AcceptanceCriteria.txt"
+printf '5' > "$FIXTURES/5010/fields/$QA_FIELD.txt"
+
+# 5011: QA Effort positive, Acceptance Criteria already Gherkin-shaped.
+mkdir -p "$FIXTURES/5011/fields"
+printf '5011\tProduct Backlog Item\tPositive QA Effort, Gherkin AC\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$FIXTURES/5011/header.tsv"
+printf 'System.Title\nSystem.Description\nMicrosoft.VSTS.Common.AcceptanceCriteria\n%s\n' "$QA_FIELD" > "$FIXTURES/5011/keys.txt"
+printf 'Users need X so that Y.' > "$FIXTURES/5011/fields/System.Description.txt"
+printf 'Given a saved report, When the user opens it, Then the totals match the source data.' > "$FIXTURES/5011/fields/Microsoft.VSTS.Common.AcceptanceCriteria.txt"
+printf '3' > "$FIXTURES/5011/fields/$QA_FIELD.txt"
+
+# 5012: QA Effort zero, Acceptance Criteria present but not Gherkin-shaped (must not be flagged).
+mkdir -p "$FIXTURES/5012/fields"
+printf '5012\tProduct Backlog Item\tZero QA Effort, prose AC\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$FIXTURES/5012/header.tsv"
+printf 'System.Title\nSystem.Description\nMicrosoft.VSTS.Common.AcceptanceCriteria\n%s\n' "$QA_FIELD" > "$FIXTURES/5012/keys.txt"
+printf 'Users need X so that Y.' > "$FIXTURES/5012/fields/System.Description.txt"
+printf 'The report must be accurate and complete.' > "$FIXTURES/5012/fields/Microsoft.VSTS.Common.AcceptanceCriteria.txt"
+printf '0' > "$FIXTURES/5012/fields/$QA_FIELD.txt"
+
+# 5013: QA Effort field present but not a plain number ("TBD").
+mkdir -p "$FIXTURES/5013/fields"
+printf '5013\tProduct Backlog Item\tInvalid QA Effort\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$FIXTURES/5013/header.tsv"
+printf 'System.Title\nSystem.Description\nMicrosoft.VSTS.Common.AcceptanceCriteria\n%s\n' "$QA_FIELD" > "$FIXTURES/5013/keys.txt"
+printf 'Users need X so that Y.' > "$FIXTURES/5013/fields/System.Description.txt"
+printf 'Given/When/Then...' > "$FIXTURES/5013/fields/Microsoft.VSTS.Common.AcceptanceCriteria.txt"
+printf 'TBD' > "$FIXTURES/5013/fields/$QA_FIELD.txt"
+
+# 5014: QA Effort field not present on the item at all (missing).
+mkdir -p "$FIXTURES/5014/fields"
+printf '5014\tProduct Backlog Item\tMissing QA Effort\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$FIXTURES/5014/header.tsv"
+printf 'System.Title\nSystem.Description\nMicrosoft.VSTS.Common.AcceptanceCriteria\n' > "$FIXTURES/5014/keys.txt"
+printf 'Users need X so that Y.' > "$FIXTURES/5014/fields/System.Description.txt"
+printf 'Given/When/Then...' > "$FIXTURES/5014/fields/Microsoft.VSTS.Common.AcceptanceCriteria.txt"
+
+#############################################################################
 echo "--- scenario: unrecognized reference reported as unavailable, no az call needed ---"
 #############################################################################
 run "$FIXTURES" show "not-a-valid-ref"
@@ -305,6 +354,81 @@ printf '%s' "$RUN_OUT" | grep -q 'criterion=Prerequisites' \
   || ok "no FINDING is fabricated for the relation-backed Prerequisites criterion, by design"
 
 #############################################################################
+echo "--- scenario: QA Effort not configured in the bundled default rubric reports not_configured, no FINDING ---"
+#############################################################################
+run "$FIXTURES" assess 5001 --org "https://dev.azure.com/org"
+[ "$(item_field qa_effort_status)" = "not_configured" ] \
+  && ok "with the bundled default rubric (QA_EFFORT_FIELD '-'), QA Effort reports not_configured rather than a guessed value" \
+  || bad "expected item:qa_effort_status=not_configured with the bundled default rubric: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q 'criterion=QA Effort' \
+  && bad "not_configured must never produce a FINDING of its own, it's a rubric gap, not an item-specific one: $RUN_OUT" \
+  || ok "not_configured produces no FINDING of its own"
+printf '%s' "$RUN_OUT" | grep -q '^CRITERION name=Acceptance Criteria .*gherkin=yes$' \
+  && ok "the gherkin=yes/no fact is still reported on the Acceptance Criteria CRITERION line even when QA Effort isn't configured"
+
+#############################################################################
+echo "--- scenario: PBI 5010, QA Effort positive, prose Acceptance Criteria flagged untestable with a suggested Gherkin example ---"
+#############################################################################
+run "$FIXTURES" assess 5010 --org "https://dev.azure.com/org" --rubric "$TEST_RUBRIC"
+[ "$(item_field qa_effort_status)" = "positive" ] && [ "$(item_field qa_effort_value)" = "5" ] \
+  && ok "QA Effort 5 is classified as positive with the real value reported" \
+  || bad "expected qa_effort_status=positive qa_effort_value=5: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q '^CRITERION name=Acceptance Criteria .*gherkin=no$' \
+  && ok "prose Acceptance Criteria text is reported as gherkin=no" \
+  || bad "expected gherkin=no for prose Acceptance Criteria: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q '^FINDING severity=blocking criterion=Acceptance Criteria reason=untestable-gherkin field=Microsoft.VSTS.Common.AcceptanceCriteria$' \
+  && printf '%s' "$RUN_OUT" | grep -q '^Given <the starting state or precondition>$' \
+  && ok "a positive QA Effort with non-Gherkin Acceptance Criteria is flagged untestable-gherkin with a suggested Given/When/Then example" \
+  || bad "expected an untestable-gherkin FINDING with a suggested example: $RUN_OUT"
+
+#############################################################################
+echo "--- scenario: PBI 5011, QA Effort positive, Gherkin-shaped Acceptance Criteria is not flagged ---"
+#############################################################################
+run "$FIXTURES" assess 5011 --org "https://dev.azure.com/org" --rubric "$TEST_RUBRIC"
+printf '%s' "$RUN_OUT" | grep -q '^CRITERION name=Acceptance Criteria .*gherkin=yes$' \
+  && ok "Given/When/Then Acceptance Criteria text is reported as gherkin=yes" \
+  || bad "expected gherkin=yes for Given/When/Then Acceptance Criteria: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q 'untestable-gherkin' \
+  && bad "already-Gherkin-shaped Acceptance Criteria must never be flagged untestable-gherkin: $RUN_OUT" \
+  || ok "no untestable-gherkin FINDING when Acceptance Criteria is already Gherkin-shaped"
+
+#############################################################################
+echo "--- scenario: PBI 5012, QA Effort zero does not impose the Gherkin check on prose Acceptance Criteria ---"
+#############################################################################
+run "$FIXTURES" assess 5012 --org "https://dev.azure.com/org" --rubric "$TEST_RUBRIC"
+[ "$(item_field qa_effort_status)" = "zero" ] && [ "$(item_field qa_effort_value)" = "0" ] \
+  && ok "QA Effort 0 is classified as zero, distinctly from missing/invalid" \
+  || bad "expected qa_effort_status=zero qa_effort_value=0: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q 'untestable-gherkin' \
+  && bad "QA Effort=0 must not impose the Gherkin check solely on that basis: $RUN_OUT" \
+  || ok "QA Effort=0 does not impose a Gherkin-specific finding on prose Acceptance Criteria"
+printf '%s' "$RUN_OUT" | grep -q 'criterion=QA Effort' \
+  && bad "QA Effort=0 is a legitimate, confirmed value and must not itself be a FINDING: $RUN_OUT" \
+  || ok "QA Effort=0 produces no FINDING of its own"
+
+#############################################################################
+echo "--- scenario: PBI 5013, QA Effort present but not a number is invalid, never treated as zero ---"
+#############################################################################
+run "$FIXTURES" assess 5013 --org "https://dev.azure.com/org" --rubric "$TEST_RUBRIC"
+[ "$(item_field qa_effort_status)" = "invalid" ] \
+  && ok "a non-numeric QA Effort value ('TBD') is classified as invalid, not zero" \
+  || bad "expected qa_effort_status=invalid: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q '^FINDING severity=blocking criterion=QA Effort reason=qa-effort-invalid field=Custom.QAEffort$' \
+  && ok "invalid QA Effort is reported as an actionable finding naming the real field" \
+  || bad "expected a qa-effort-invalid FINDING: $RUN_OUT"
+
+#############################################################################
+echo "--- scenario: PBI 5014, QA Effort field absent from the item is missing, never treated as zero ---"
+#############################################################################
+run "$FIXTURES" assess 5014 --org "https://dev.azure.com/org" --rubric "$TEST_RUBRIC"
+[ "$(item_field qa_effort_status)" = "missing" ] \
+  && ok "a QA Effort field absent from the item is classified as missing, not zero" \
+  || bad "expected qa_effort_status=missing: $RUN_OUT"
+printf '%s' "$RUN_OUT" | grep -q '^FINDING severity=blocking criterion=QA Effort reason=qa-effort-missing field=Custom.QAEffort$' \
+  && ok "missing QA Effort is reported as an actionable finding naming the real field" \
+  || bad "expected a qa-effort-missing FINDING: $RUN_OUT"
+
+#############################################################################
 echo "--- scenario: unsupported work item type reports facts but no fabricated rubric ---"
 #############################################################################
 run "$FIXTURES" assess 8001 --org "https://dev.azure.com/org"
@@ -351,7 +475,8 @@ RUN_EXIT=$?
 [ "$RUN_EXIT" -eq 0 ] \
   && printf '%s' "$RUN_OUT" | grep -q 'ALIAS raw="Product Backlog Item" canonical="Product Backlog Item"' \
   && printf '%s' "$RUN_OUT" | grep -q 'CRITERION type="Bug" name="Environment" field="Microsoft.VSTS.TCM.SystemInfo"' \
-  && ok "rubric reports the bundled default ALIAS/CRITERION rows" \
+  && printf '%s' "$RUN_OUT" | grep -q 'QA_EFFORT_FIELD type="Product Backlog Item" field="-"' \
+  && ok "rubric reports the bundled default ALIAS/CRITERION/QA_EFFORT_FIELD rows" \
   || bad "rubric command did not report the expected default rows: $RUN_OUT"
 
 #############################################################################
