@@ -121,6 +121,23 @@ agentic-eng init --ci-feed <Project/Feed>       # same, and also wire up this re
 agentic-eng update                              # keep the toolkit and this repo's setup current; never asks anything new
 ```
 
+Doing actual work with a skill, from a terminal instead of Kiro's chat:
+
+```sh
+agentic-eng plan gather  <id-or-url> [--repo <path>] [--symbol <name>]...
+agentic-eng plan record  <id-or-url> [--repo <path>] --content-file <path>
+agentic-eng plan approve <id-or-url> [--repo <path>]
+agentic-eng plan reject  <id-or-url> [--repo <path>]
+agentic-eng plan show    <id-or-url> [--repo <path>]
+agentic-eng plan list    [--repo <path>]
+```
+
+`--repo` defaults to the current directory's enclosing git repository when
+omitted. This is `solution-planning`'s whole command surface, reachable
+this way specifically so a plan can be driven from a terminal without
+needing Kiro's chat at all; no other skill in this toolkit has an
+`agentic-eng` subcommand of its own yet.
+
 Recovery commands, not part of normal use:
 
 ```sh
@@ -143,6 +160,7 @@ your real `~/.kiro`:
 ./scripts/smoke-test.sh
 ./scripts/repo-context-smoke-test.sh
 ./scripts/work-intake-smoke-test.sh
+./scripts/solution-planning-smoke-test.sh
 ```
 
 The first confirms: install, idempotent re-install, version reporting (both
@@ -215,6 +233,31 @@ rather than silently treated as zero, a value absent from the item
 classified as missing for the same reason, and the bundled default
 rubric (QA Effort not yet mapped to a real field) reporting that plainly
 rather than guessing one.
+
+The fourth exercises `solution-planning`'s `solution-plan.sh` directly (no
+install needed), against the same fake `az` CLI and fake Universal Ctags
+fixtures rather than live Azure DevOps or a real indexer, and deliberately
+against the real `work-intake.sh`/`repo-context.sh` scripts rather than a
+second mock layer on top of them: a full gather-record-approve-show cycle
+ending in `executable=yes`; a symbol lookup returning a real `confirmed`
+result from the fixture repository; a rejected plan staying
+`executable=no` even when nothing else changed; a never-recorded
+item/repository pair reported as `not_found`; drift in the item's
+requirement text, its state, and the repository's commit each detected and
+reported individually rather than collapsed into one flag; recovering
+`executable=yes` after drift by recording and approving again; recording a
+revised narrative always resetting status back to pending even over a
+prior approval; `list` enumerating known records with their real status; a
+non-existent work item's `item:status=unavailable` relayed verbatim with
+the plan store left untouched; a missing or empty `--content-file`
+refused; `approve`/`reject` both succeeding with neither the fake `az` nor
+the fake indexer anywhere on `PATH`, proving they make no such call at
+all; sibling auto-discovery working from a copied `~/.kiro/skills/`-shaped
+tree, and reported with a specific, actionable reason when a sibling
+script is missing and no override is given; explicit
+`--work-intake-script`/`--repo-context-script` overrides working with no
+sibling present at all; and a static check that the script contains no
+direct `az`/`ctags` invocation anywhere.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:
@@ -307,6 +350,15 @@ which this repo's own dev environment doesn't have. Do this once, manually:
    the Acceptance Criteria `CRITERION` line, and a matching
    `untestable-gherkin` finding with a suggested example. This can only
    be exercised against a real field mapping, never the bundled default.
+10. With the Azure CLI installed and logged in, pick one real, ready work
+    item and one real repository, run `solution-plan.sh gather`, compose a
+    narrative from its output, `record` it, `approve` it, and confirm
+    `show` reports `plan:comparison=unchanged` and `plan:executable=yes`.
+    Then make a real edit to that item's description in Azure DevOps and
+    confirm `show` now reports `plan:comparison=changed` with
+    `plan:changed_requirement_text=yes`. This is the one piece of the
+    whole feature neither smoke test can exercise, since it's the actual
+    network calls to Azure DevOps and the real work item being edited.
 
 ## Uninstall
 

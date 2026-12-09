@@ -83,6 +83,12 @@ The two calls that matter:
 install.sh calls it that way since it runs before 'init' would exist on
 your PATH. There is no behavior difference.)
 
+  agentic-eng plan <subcommand>
+                           Source-grounded implementation plans, via the
+                           solution-planning skill (gather/record/approve/
+                           reject/show/list). Run 'agentic-eng plan --help'
+                           for the full surface.
+
 Less common/recovery commands:
   agentic-eng version     Show installed version and (if reachable) the latest available.
   agentic-eng rollback    Restore the previously installed release (works offline).
@@ -618,6 +624,65 @@ do_uninstall() {
   info "Uninstall complete."
 }
 
+show_plan_help() {
+  cat <<'EOF'
+agentic-eng plan: source-grounded implementation plans (solution-planning skill)
+
+  agentic-eng plan gather  <id-or-url> [--repo <path>] [--org <url>] [--rubric <path>] [--symbol <name>]...
+  agentic-eng plan record  <id-or-url> [--repo <path>] --content-file <path> [--symbol <name>]... [--org <url>] [--rubric <path>]
+  agentic-eng plan approve <id-or-url> [--repo <path>] [--org <url>]
+  agentic-eng plan reject  <id-or-url> [--repo <path>] [--org <url>]
+  agentic-eng plan show    <id-or-url> [--repo <path>] [--org <url>] [--rubric <path>]
+  agentic-eng plan list    [--repo <path>]
+
+--repo defaults to the current directory's enclosing git repository when
+omitted. Requires 'agentic-eng init' (or 'update') to have installed
+solution-planning first.
+EOF
+}
+
+# plan_dispatch_with_repo <script> <subcommand> [args...]: solution-plan.sh
+# itself always requires an explicit --repo (it has no notion of "current
+# directory", by design, so its own direct tests stay unambiguous); this
+# is the one convenience agentic-eng adds on top, since running it from
+# inside the repo you mean is the overwhelmingly common case. Injects
+# --repo <current-repo-root> only when the caller didn't already pass one.
+plan_dispatch_with_repo() {
+  local script="$1" sub="$2"
+  shift 2
+  local args=("$@")
+  local has_repo=0 a
+  for a in "${args[@]+"${args[@]}"}"; do
+    [ "$a" = "--repo" ] && has_repo=1
+  done
+  if [ "$has_repo" -eq 0 ]; then
+    local detected
+    detected="$(git rev-parse --show-toplevel 2>/dev/null)" \
+      || fail "Not inside a git repository, and no --repo given. Run this from inside the repository you want a plan for, or pass --repo <path>."
+    args=("${args[@]+"${args[@]}"}" --repo "$detected")
+  fi
+  bash "$script" "$sub" "${args[@]+"${args[@]}"}"
+}
+
+# do_plan: the only way an engineer reaches the solution-planning skill
+# from a terminal, same as init/update are the only way they reach
+# anything else this toolkit installs. Never invoked by asking Kiro for a
+# skill by name, and never a raw `solution-plan.sh` path either.
+do_plan() {
+  local sub="${1:-}"
+  [ "$#" -gt 0 ] && shift
+  case "$sub" in
+    --help|-h|help|"") show_plan_help; return 0 ;;
+  esac
+  local script="$SKILLS_DIR/solution-planning/solution-plan.sh"
+  [ -f "$script" ] || fail "solution-planning is not installed at $script. Run 'agentic-eng init' (or 'agentic-eng update') first."
+  case "$sub" in
+    gather|record|approve|reject|show) plan_dispatch_with_repo "$script" "$sub" "$@" ;;
+    list) bash "$script" list "$@" ;;
+    *) fail "Unknown plan command: $sub (see 'agentic-eng plan --help')" ;;
+  esac
+}
+
 ACTION="${1:-}"
 [ "$#" -gt 0 ] && shift
 case "$ACTION" in
@@ -627,6 +692,7 @@ case "$ACTION" in
   version) do_version ;;
   rollback) do_rollback ;;
   uninstall) do_uninstall ;;
+  plan) do_plan "$@" ;;
   --help|-h|help|"") show_help ;;
   *) fail "Unknown command: $ACTION (see --help)" ;;
 esac
