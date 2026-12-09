@@ -45,7 +45,20 @@ onto a workstation.
   to actually contain testable Given/When/Then structure (flagged, with
   a suggested example, when it doesn't), a confirmed zero never imposes
   that extra check, and a missing or invalid QA Effort is reported as
-  its own gap rather than ever being treated as zero. A
+  its own gap rather than ever being treated as zero. Also contains
+  `solution-planning` (PBI 298236, Feature 298231: turns one ready work
+  item and one specific repository into a source-referenced
+  implementation plan with an explicit approval record), with its own
+  companion script `solution-plan.sh`. It never calls `az` or an indexer
+  itself: it shells out to `work-intake.sh`/`repo-context.sh` for every
+  retrieval, so there is no duplicate ADO retrieval, indexing, or
+  dependency discovery anywhere in this toolkit. It stores its
+  pending/approved/rejected plan records under
+  `~/.kiro/.um-agentic-engineering/solution-plans/<key>/`, fingerprinted
+  against the item's requirement text, its state, and the repository's
+  commit, so a later retrieval can tell whether anything material
+  changed since the plan was last reviewed rather than trusting a stale
+  approval. A
   skill's folder may also hold a companion deterministic script alongside
   its `SKILL.md` (see `repository-context/repo-context.sh` and
   `work-intake/work-intake.sh`) when its logic needs to be testable, not

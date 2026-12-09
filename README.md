@@ -24,7 +24,7 @@ for common failure recovery.
 
 ## Usage
 
-Once installed, all three skills are available from Kiro's chat in **any**
+Once installed, all four skills are available from Kiro's chat in **any**
 repository — nothing to import or configure per-repo:
 
 - `/repo-snapshot` — summarizes the current repo: branch, status, recent
@@ -73,11 +73,29 @@ repository — nothing to import or configure per-repo:
   and a missing or invalid QA Effort is its own reported gap, never
   treated as zero. Requires the [Azure CLI](https://learn.microsoft.com/cli/azure/)
   (`az`, already `az login`'d); see [docs/SETUP.md](docs/SETUP.md).
+- `solution-planning`: given one already-ready work item and one specific
+  repository, produces a source-referenced implementation plan (affected
+  components, concrete steps, risks, validation approach), reusing
+  `work-intake` and `repository-context` for retrieval rather than
+  duplicating either. Every piece of repository evidence is labeled
+  `confirmed` or `inferred`, the same distinction `repository-context`
+  itself uses. The plan is stored locally with an explicit
+  pending/approved/rejected status; approving or rejecting it makes no
+  Azure DevOps or indexing call at all. Retrieving it later re-checks the
+  item and the repository live and reports whether anything material
+  changed since it was last reviewed, so a stale approval is never
+  silently treated as still good. From a terminal, this is the one skill
+  reachable through `agentic-eng` directly (`agentic-eng plan gather
+  <id-or-url>`, then `record`/`approve`/`reject`/`show`/`list`; `--repo`
+  defaults to the current directory's repo when omitted), rather than only
+  through Kiro's own chat.
 
-All three skills are read-only (`install-hooks` only ever touches a
-repository's own local, untracked Git hooks, coexisting with any existing
-hook content such as Husky's rather than replacing it; `work-intake` only
-ever calls `az boards work-item show`, never a write/update/create verb).
+All four skills are read-only against Azure DevOps and the repositories
+they examine (`install-hooks` only ever touches a repository's own local,
+untracked Git hooks, coexisting with any existing hook content such as
+Husky's rather than replacing it; `work-intake` only ever calls `az boards
+work-item show`, never a write/update/create verb; `solution-planning`'s
+only write target anywhere is its own local plan-store directory).
 
 You shouldn't need to discover `repository-context` yourself the first
 time: a steering file (`toolkit/steering/repository-context-awareness.md`)
@@ -104,6 +122,8 @@ there yet, so the cache keeps catching up on its own after that.
   skill's `repo-context.sh`.
 - `scripts/work-intake-smoke-test.sh`: same, for the `work-intake` skill's
   `work-intake.sh`.
+- `scripts/solution-planning-smoke-test.sh`: same, for the
+  `solution-planning` skill's `solution-plan.sh`.
 - `docs/` — setup, troubleshooting, and the PBIs this toolkit was built from.
 
 ## Why

@@ -69,6 +69,66 @@ write_real_repository_context_skill() {
   cp -R "$REPO_DIR/toolkit/skills/repository-context" "$dir/toolkit/skills/repository-context"
 }
 
+# write_real_solution_planning_skill <fixture_dir>: copies the real
+# solution-planning skill plus the real work-intake/repository-context
+# skills it depends on as installed siblings, so 'agentic-eng plan'
+# scenarios below exercise the actual sibling-discovery path, not a
+# fixture stand-in.
+write_real_solution_planning_skill() {
+  local dir="$1"
+  mkdir -p "$dir/toolkit/skills"
+  cp -R "$REPO_DIR/toolkit/skills/solution-planning" "$dir/toolkit/skills/solution-planning"
+  cp -R "$REPO_DIR/toolkit/skills/work-intake" "$dir/toolkit/skills/work-intake"
+  [ -d "$dir/toolkit/skills/repository-context" ] \
+    || cp -R "$REPO_DIR/toolkit/skills/repository-context" "$dir/toolkit/skills/repository-context"
+}
+
+# install_fake_az <tooldir>: same trimmed contract as
+# scripts/work-intake-smoke-test.sh's own install_fake_az -- just enough
+# to drive a real work-intake.sh call through 'agentic-eng plan'.
+install_fake_az() {
+  local tooldir="$1"
+  cat > "$tooldir/az" <<'FAKEAZ'
+#!/usr/bin/env bash
+set -uo pipefail
+if [ "${1:-}" = "extension" ] && [ "${2:-}" = "list" ]; then echo "azure-devops"; exit 0; fi
+if [ "${1:-}" = "extension" ] && [ "${2:-}" = "add" ]; then exit 0; fi
+if [ "${1:-}" = "boards" ] && [ "${2:-}" = "work-item" ] && [ "${3:-}" = "show" ]; then
+  shift 3
+  id="" query="" fmt="tsv"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --id) id="$2"; shift 2 ;;
+      --query) query="$2"; shift 2 ;;
+      -o) fmt="$2"; shift 2 ;;
+      --organization) shift 2 ;;
+      --expand) shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  dir="$FAKE_AZ_FIXTURES/$id"
+  if [ ! -d "$dir" ]; then
+    echo "ERROR: TF401232: Work item $id does not exist, or you do not have permissions to read it." >&2
+    exit 1
+  fi
+  case "$query" in
+    *System.TeamProject*) cat "$dir/header.tsv" ;;
+    'keys(fields)') cat "$dir/keys.txt" ;;
+    'relations[].{rel:rel,url:url}') [ -f "$dir/relations.tsv" ] && cat "$dir/relations.tsv" ;;
+    fields.\"*\")
+      field="$(printf '%s' "$query" | sed -E 's/^fields\.\"(.*)\"$/\1/')"
+      [ -f "$dir/fields/$field.txt" ] && cat "$dir/fields/$field.txt"
+      ;;
+    *) echo "fake-az: unrecognized query: $query" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+echo "fake-az: unrecognized invocation: $*" >&2
+exit 1
+FAKEAZ
+  chmod +x "$tooldir/az"
+}
+
 write_broken_skill() {
   # frontmatter name deliberately doesn't match the folder name
   local dir="$1" name="$2"
@@ -395,6 +455,71 @@ HOME_NOCFG="$(new_tmp_dir)"
 [ ! -f "$NOCFGREPO/azure-pipelines.yml" ] \
   && ok "update never creates azure-pipelines.yml for a repo that never opted into CI publishing via init" \
   || bad "update created azure-pipelines.yml despite the engineer never having opted in"
+
+#############################################################################
+echo "--- scenario: 'agentic-eng plan' is the only way to reach solution-planning from a terminal (PBI 298236) ---"
+#############################################################################
+HOME_PLAN_PRE="$(new_tmp_dir)"
+PLAN_PRE_OUT="$(AGENTIC_TOOLKIT_HOME="$HOME_PLAN_PRE" "$INVOKER_INIT/agentic-eng" plan gather 1 --repo "$TARGETREPO" 2>&1)"
+[ "$?" -ne 0 ] && printf '%s' "$PLAN_PRE_OUT" | grep -qi "is not installed" \
+  && ok "plan fails with a specific, actionable reason before solution-planning is installed" \
+  || bad "plan did not fail cleanly before install: $PLAN_PRE_OUT"
+
+FIXTURE_PLAN="$(new_tmp_dir)/fixture-plan"
+init_fixture_repo "$FIXTURE_PLAN"
+write_real_solution_planning_skill "$FIXTURE_PLAN"
+publish_release "$FIXTURE_PLAN" 1.0.0
+INVOKER_PLAN="$(build_invoker "$FIXTURE_PLAN")"
+HOME_PLAN="$(new_tmp_dir)"
+
+PLANREPO="$(new_tmp_dir)/planrepo"
+init_fixture_repo "$PLANREPO"
+echo x > "$PLANREPO/f.sh"
+( cd "$PLANREPO" && git add -A && git_q commit -m "initial" )
+
+( cd "$PLANREPO" && AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" init </dev/null >/dev/null 2>&1 )
+[ -f "$HOME_PLAN/.kiro/skills/solution-planning/solution-plan.sh" ] \
+  && ok "init installs solution-planning alongside its work-intake/repository-context dependencies" \
+  || bad "init did not install solution-planning"
+
+PLAN_TOOLDIR="$(new_tmp_dir)"
+install_fake_az "$PLAN_TOOLDIR"
+PLAN_FIXTURES="$(new_tmp_dir)"
+mkdir -p "$PLAN_FIXTURES/5500/fields"
+printf '5500\tProduct Backlog Item\tCLI smoke item\tNew\tNUCLEUS\tArea\\Team\tIteration 1\n' > "$PLAN_FIXTURES/5500/header.tsv"
+printf 'System.Title\nSystem.Description\nMicrosoft.VSTS.Common.AcceptanceCriteria\n' > "$PLAN_FIXTURES/5500/keys.txt"
+printf 'Users need X so that Y.' > "$PLAN_FIXTURES/5500/fields/System.Description.txt"
+printf 'The report must be accurate.' > "$PLAN_FIXTURES/5500/fields/Microsoft.VSTS.Common.AcceptanceCriteria.txt"
+
+PLAN_OUT="$(cd "$PLANREPO" && PATH="$PLAN_TOOLDIR:$PATH" FAKE_AZ_FIXTURES="$PLAN_FIXTURES" AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan gather 5500 --org "https://dev.azure.com/fakeorg" 2>&1)"
+PLAN_EXIT=$?
+[ "$PLAN_EXIT" -eq 0 ] && printf '%s' "$PLAN_OUT" | grep -q '^plan:requirement_hash=' \
+  && ok "'plan gather' with no --repo auto-detects the current directory's repo and succeeds" \
+  || bad "'plan gather' did not auto-detect --repo and succeed: $PLAN_OUT"
+
+PLAN_OUT2="$(cd /tmp && PATH="$PLAN_TOOLDIR:$PATH" FAKE_AZ_FIXTURES="$PLAN_FIXTURES" AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan gather 5500 --org "https://dev.azure.com/fakeorg" 2>&1)"
+[ "$?" -ne 0 ] && printf '%s' "$PLAN_OUT2" | grep -qi "Not inside a git repository" \
+  && ok "'plan gather' with no --repo and not inside a git repo fails with a specific reason" \
+  || bad "'plan gather' outside a git repo with no --repo did not fail correctly: $PLAN_OUT2"
+
+PLAN_CONTENT="$(new_tmp_dir)/plan.md"
+printf 'Plan for 5500.\n' > "$PLAN_CONTENT"
+( cd "$PLANREPO" && PATH="$PLAN_TOOLDIR:$PATH" FAKE_AZ_FIXTURES="$PLAN_FIXTURES" AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan record 5500 --org "https://dev.azure.com/fakeorg" --content-file "$PLAN_CONTENT" >/dev/null 2>&1 )
+( cd "$PLANREPO" && PATH="$PLAN_TOOLDIR:$PATH" FAKE_AZ_FIXTURES="$PLAN_FIXTURES" AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan approve 5500 --org "https://dev.azure.com/fakeorg" >/dev/null 2>&1 )
+PLAN_SHOW_OUT="$(cd "$PLANREPO" && PATH="$PLAN_TOOLDIR:$PATH" FAKE_AZ_FIXTURES="$PLAN_FIXTURES" AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan show 5500 --org "https://dev.azure.com/fakeorg" 2>&1)"
+printf '%s' "$PLAN_SHOW_OUT" | grep -q '^plan:executable=yes$' \
+  && ok "the full gather/record/approve/show cycle works end to end through 'agentic-eng plan'" \
+  || bad "the full cycle through 'agentic-eng plan' did not reach executable=yes: $PLAN_SHOW_OUT"
+
+PLAN_BOGUS_OUT="$(AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan bogus 2>&1)"
+[ "$?" -ne 0 ] && printf '%s' "$PLAN_BOGUS_OUT" | grep -qi "Unknown plan command" \
+  && ok "an unknown 'plan' subcommand fails with a specific reason" \
+  || bad "an unknown 'plan' subcommand did not fail correctly: $PLAN_BOGUS_OUT"
+
+PLAN_HELP_OUT="$(AGENTIC_TOOLKIT_HOME="$HOME_PLAN" "$INVOKER_PLAN/agentic-eng" plan --help 2>&1)"
+printf '%s' "$PLAN_HELP_OUT" | grep -q "agentic-eng plan gather" \
+  && ok "'plan --help' documents the full gather/record/approve/reject/show/list surface" \
+  || bad "'plan --help' did not document the full surface: $PLAN_HELP_OUT"
 
 echo "----------------------------------------"
 echo "smoke test: $PASS passed, $FAIL failed"
