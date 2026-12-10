@@ -5,6 +5,7 @@
 #
 # Usage:
 #   solution-plan.sh gather  <id-or-work-item-url> --repo <path>
+#                            [--consumer-repo <path>]
 #                            [--org <url>] [--rubric <path>] [--symbol <name>]...
 #                            [--work-intake-script <path>] [--repo-context-script <path>]
 #                                                   Retrieve the item's facts through
@@ -12,20 +13,29 @@
 #                                                   given, that symbol's repository
 #                                                   evidence through repo-context.sh.
 #                                                   Read-only: never touches the plan store.
+#                                                   With --consumer-repo, also resolves that
+#                                                   repo's status and, per --symbol, a verified
+#                                                   provider/consumer relationship (`relate`)
+#                                                   instead of a single-repo `lookup`.
 #   solution-plan.sh record  <id-or-work-item-url> --repo <path> --content-file <path>
+#                            [--consumer-repo <path>]
 #                            [--symbol <name>]... [--org <url>] [--rubric <path>]
 #                            [--work-intake-script <path>] [--repo-context-script <path>]
 #                                                   Persist the Kiro agent's already-composed
 #                                                   plan narrative (read from --content-file)
 #                                                   against a fresh retrieval, as a new,
-#                                                   always-"pending" record.
-#   solution-plan.sh approve <id-or-work-item-url> --repo <path> [--org <url>]
+#                                                   always-"pending" record. --consumer-repo
+#                                                   makes this a distinct cross-repo record
+#                                                   (never merged with a single-repo record
+#                                                   for the same item+provider).
+#   solution-plan.sh approve <id-or-work-item-url> --repo <path> [--consumer-repo <path>] [--org <url>]
 #                                                   Promote the last recorded baseline to
 #                                                   "approved". No network/indexing call.
-#   solution-plan.sh reject  <id-or-work-item-url> --repo <path> [--org <url>]
+#   solution-plan.sh reject  <id-or-work-item-url> --repo <path> [--consumer-repo <path>] [--org <url>]
 #                                                   Mark the record "rejected". No
 #                                                   network/indexing call.
-#   solution-plan.sh show    <id-or-work-item-url> --repo <path> [--org <url>] [--rubric <path>]
+#   solution-plan.sh show    <id-or-work-item-url> --repo <path> [--consumer-repo <path>]
+#                            [--org <url>] [--rubric <path>]
 #                            [--work-intake-script <path>] [--repo-context-script <path>]
 #                                                   Print the stored record and plan content,
 #                                                   then re-check live whether it's still
@@ -36,10 +46,13 @@
 # This script never calls `az` or an indexer directly: all Azure DevOps
 # retrieval goes through a sibling work-intake.sh (`show`/`assess`), and all
 # repository intelligence goes through a sibling repo-context.sh
-# (`status`/`lookup`) -- PBI 298236 requires no duplicate ADO retrieval,
-# indexing, or dependency discovery. It also never writes code, opens a PR,
-# or accepts a second repository: the only thing it ever writes to is its
-# own local plan-store directory.
+# (`status`/`lookup`/`relate`) -- PBI 298236 requires no duplicate ADO
+# retrieval, indexing, or dependency discovery. It also never writes code or
+# opens a PR: the only thing it ever writes to is its own local plan-store
+# directory. An optional second repository (`--consumer-repo`, PBI 298238)
+# is accepted only for a verified provider/consumer dependency, grounded in
+# repo-context.sh's own existing `relate` call -- never two arbitrary repos,
+# and never a new dependency index of its own.
 #
 # `approve`/`reject` deliberately make zero subprocess calls (no `az`, no
 # indexer, no network): approval promotes whatever `record` last captured
@@ -72,24 +85,28 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 show_help() {
   cat <<'EOF'
 Usage:
-  solution-plan.sh gather  <id-or-url> --repo <path> [--org <url>] [--rubric <path>]
+  solution-plan.sh gather  <id-or-url> --repo <path> [--consumer-repo <path>]
+                           [--org <url>] [--rubric <path>]
                            [--symbol <name>]... [--work-intake-script <path>]
                            [--repo-context-script <path>]
   solution-plan.sh record  <id-or-url> --repo <path> --content-file <path>
+                           [--consumer-repo <path>]
                            [--symbol <name>]... [--org <url>] [--rubric <path>]
                            [--work-intake-script <path>] [--repo-context-script <path>]
-  solution-plan.sh approve <id-or-url> --repo <path> [--org <url>]
-  solution-plan.sh reject  <id-or-url> --repo <path> [--org <url>]
-  solution-plan.sh show    <id-or-url> --repo <path> [--org <url>] [--rubric <path>]
+  solution-plan.sh approve <id-or-url> --repo <path> [--consumer-repo <path>] [--org <url>]
+  solution-plan.sh reject  <id-or-url> --repo <path> [--consumer-repo <path>] [--org <url>]
+  solution-plan.sh show    <id-or-url> --repo <path> [--consumer-repo <path>]
+                           [--org <url>] [--rubric <path>]
                            [--work-intake-script <path>] [--repo-context-script <path>]
   solution-plan.sh list    [--repo <path>]
   solution-plan.sh --help
 
 Orchestrates the existing work-intake and repository-context skills; never
-calls az or an indexer directly, never writes code, never accepts a second
-repository. approve/reject touch only the local plan store (no network or
-indexing call); every other command also shells out to the two sibling
-scripts.
+calls az or an indexer directly, never writes code. approve/reject touch
+only the local plan store (no network or indexing call); every other
+command also shells out to the two sibling scripts. --consumer-repo is
+accepted only for a verified provider/consumer dependency (via
+repo-context.sh's own `relate`), never for two arbitrary repositories.
 EOF
 }
 
@@ -119,9 +136,21 @@ plan_store_home() {
 
 plan_dir_for() { printf '%s/%s' "$(plan_store_home)" "$1"; }
 
+# plan_key_for <org> <id> <repo_root> [<consumer_repo_root>]: the 4th param
+# is optional -- when empty (the single-repo case), the key formula is
+# textually identical to before PBI 298238, so no existing stored plan or
+# test changes. A non-empty consumer_repo_root makes this a genuinely
+# separate record from the single-repo plan for the same item+provider,
+# never the same key: approve never re-fetches live state, so retroactively
+# turning one into the other would risk approving drifted content that was
+# never reviewed in that form.
 plan_key_for() {
-  local org="$1" id="$2" repo_root="$3"
-  digest_string "solution-plan:org=${org}|id=${id}|repo_root=${repo_root}"
+  local org="$1" id="$2" repo_root="$3" consumer_repo_root="${4:-}"
+  if [ -n "$consumer_repo_root" ]; then
+    digest_string "solution-plan:org=${org}|id=${id}|repo_root=${repo_root}|consumer_repo_root=${consumer_repo_root}"
+  else
+    digest_string "solution-plan:org=${org}|id=${id}|repo_root=${repo_root}"
+  fi
 }
 
 # extract_requirement_text <work-intake-output>: concatenates the inner
@@ -214,6 +243,14 @@ resolve_repo_root_local() {
   ( cd "$dir" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null )
 }
 
+# guard_consumer_repo_distinct <provider_root> <consumer_root>: fail fast,
+# before ever calling `relate`, if both sides resolve to the same
+# repository -- a self-pair would trivially report "supported" and produce
+# a nonsensical cross-repo record.
+guard_consumer_repo_distinct() {
+  [ "$1" != "$2" ]
+}
+
 # resolve_work_intake_script / resolve_repo_context_script <explicit-flag>:
 # locate the sibling skill script. Resolution order: explicit flag, then
 # env var override, then the sibling path (both skills are installed, or
@@ -279,11 +316,12 @@ resolve_repo_context_script() {
 # ---- argument parsing -------------------------------------------------
 
 parse_gather_args() {
-  REF="" REPO="" ORG_FLAG="" RUBRIC_FLAG="" WI_SCRIPT_FLAG="" RC_SCRIPT_FLAG=""
+  REF="" REPO="" CONSUMER_REPO="" ORG_FLAG="" RUBRIC_FLAG="" WI_SCRIPT_FLAG="" RC_SCRIPT_FLAG=""
   SYMBOLS=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) REPO="${2:-}"; shift 2 ;;
+      --consumer-repo) CONSUMER_REPO="${2:-}"; shift 2 ;;
       --org) ORG_FLAG="${2:-}"; shift 2 ;;
       --rubric) RUBRIC_FLAG="${2:-}"; shift 2 ;;
       --symbol) SYMBOLS+=("${2:-}"); shift 2 ;;
@@ -299,11 +337,12 @@ parse_gather_args() {
 }
 
 parse_record_args() {
-  REF="" REPO="" ORG_FLAG="" RUBRIC_FLAG="" WI_SCRIPT_FLAG="" RC_SCRIPT_FLAG="" CONTENT_FILE=""
+  REF="" REPO="" CONSUMER_REPO="" ORG_FLAG="" RUBRIC_FLAG="" WI_SCRIPT_FLAG="" RC_SCRIPT_FLAG="" CONTENT_FILE=""
   SYMBOLS=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) REPO="${2:-}"; shift 2 ;;
+      --consumer-repo) CONSUMER_REPO="${2:-}"; shift 2 ;;
       --org) ORG_FLAG="${2:-}"; shift 2 ;;
       --rubric) RUBRIC_FLAG="${2:-}"; shift 2 ;;
       --symbol) SYMBOLS+=("${2:-}"); shift 2 ;;
@@ -321,10 +360,11 @@ parse_record_args() {
 }
 
 parse_show_args() {
-  REF="" REPO="" ORG_FLAG="" RUBRIC_FLAG="" WI_SCRIPT_FLAG="" RC_SCRIPT_FLAG=""
+  REF="" REPO="" CONSUMER_REPO="" ORG_FLAG="" RUBRIC_FLAG="" WI_SCRIPT_FLAG="" RC_SCRIPT_FLAG=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) REPO="${2:-}"; shift 2 ;;
+      --consumer-repo) CONSUMER_REPO="${2:-}"; shift 2 ;;
       --org) ORG_FLAG="${2:-}"; shift 2 ;;
       --rubric) RUBRIC_FLAG="${2:-}"; shift 2 ;;
       --work-intake-script) WI_SCRIPT_FLAG="${2:-}"; shift 2 ;;
@@ -339,10 +379,11 @@ parse_show_args() {
 }
 
 parse_approve_reject_args() {
-  REF="" REPO="" ORG_FLAG=""
+  REF="" REPO="" CONSUMER_REPO="" ORG_FLAG=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) REPO="${2:-}"; shift 2 ;;
+      --consumer-repo) CONSUMER_REPO="${2:-}"; shift 2 ;;
       --org) ORG_FLAG="${2:-}"; shift 2 ;;
       -h|--help) show_help; exit 0 ;;
       -*) fail "Unknown flag: $1" ;;
@@ -395,6 +436,28 @@ cmd_gather() {
   repo_root="$(printf '%s\n' "$status_out" | sed -n 's/^ctx:repo_root=//p' | head -n1)"
   repo_head="$(printf '%s\n' "$status_out" | sed -n 's/^ctx:head=//p' | head -n1)"
 
+  local consumer_root="" consumer_head=""
+  if [ -n "$CONSUMER_REPO" ]; then
+    local consumer_status_out consumer_status_rc
+    consumer_status_out="$(bash "$REPO_CONTEXT_SCRIPT" status "$CONSUMER_REPO")"
+    consumer_status_rc=$?
+    if [ "$consumer_status_rc" -ne 0 ]; then
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-unavailable\n'
+      return 1
+    fi
+    consumer_root="$(printf '%s\n' "$consumer_status_out" | sed -n 's/^ctx:repo_root=//p' | head -n1)"
+    consumer_head="$(printf '%s\n' "$consumer_status_out" | sed -n 's/^ctx:head=//p' | head -n1)"
+    if ! guard_consumer_repo_distinct "$repo_root" "$consumer_root"; then
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-same-as-provider-repo\n'
+      return 1
+    fi
+    printf '>>>CONSUMER-REPO-STATUS>>>\n'
+    printf '%s\n' "$consumer_status_out"
+    printf '<<<CONSUMER-REPO-STATUS<<<\n'
+  fi
+
   local wi_args=("$REF")
   [ -n "$ORG_FLAG" ] && wi_args+=(--org "$ORG_FLAG")
   [ -n "$RUBRIC_FLAG" ] && wi_args+=(--rubric "$RUBRIC_FLAG")
@@ -403,17 +466,25 @@ cmd_gather() {
   printf '%s\n' "$wi_out"
   printf '%s\n' "$wi_out" | grep -q '^item:status=ok$' || return 1
 
-  local item_state req_hash
+  local item_state req_hash fingerprint_input
   item_state="$(printf '%s\n' "$wi_out" | sed -n 's/^item:state=//p' | head -n1)"
   req_hash="$(digest_string "$(extract_requirement_text "$wi_out")")"
   printf 'plan:requirement_hash=%s\n' "$req_hash"
-  printf 'plan:fingerprint=%s\n' "$(digest_string "${req_hash}|${item_state}|${repo_head}")"
+  fingerprint_input="${req_hash}|${item_state}|${repo_head}"
+  [ -n "$consumer_head" ] && fingerprint_input="${fingerprint_input}|${consumer_head}"
+  printf 'plan:fingerprint=%s\n' "$(digest_string "$fingerprint_input")"
 
   local sym
   for sym in "${SYMBOLS[@]+"${SYMBOLS[@]}"}"; do
-    printf '>>>REPO-CONTEXT symbol=%s>>>\n' "$sym"
-    bash "$REPO_CONTEXT_SCRIPT" lookup "$sym" "$repo_root"
-    printf '<<<REPO-CONTEXT<<<\n'
+    if [ -n "$consumer_root" ]; then
+      printf '>>>REPO-RELATION symbol=%s>>>\n' "$sym"
+      bash "$REPO_CONTEXT_SCRIPT" relate "$sym" "$repo_root" "$consumer_root" || true
+      printf '<<<REPO-RELATION<<<\n'
+    else
+      printf '>>>REPO-CONTEXT symbol=%s>>>\n' "$sym"
+      bash "$REPO_CONTEXT_SCRIPT" lookup "$sym" "$repo_root"
+      printf '<<<REPO-CONTEXT<<<\n'
+    fi
   done
 }
 
@@ -451,6 +522,27 @@ cmd_record() {
   repo_head="$(printf '%s\n' "$status_out" | sed -n 's/^ctx:head=//p' | head -n1)"
   repo_dirty="$(printf '%s\n' "$status_out" | sed -n 's/^ctx:dirty=//p' | head -n1)"
 
+  local consumer_root="" consumer_head="" consumer_dirty=""
+  if [ -n "$CONSUMER_REPO" ]; then
+    local consumer_status_out consumer_status_rc
+    consumer_status_out="$(bash "$REPO_CONTEXT_SCRIPT" status "$CONSUMER_REPO")"
+    consumer_status_rc=$?
+    printf '%s\n' "$consumer_status_out"
+    if [ "$consumer_status_rc" -ne 0 ]; then
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-unavailable\n'
+      return 1
+    fi
+    consumer_root="$(printf '%s\n' "$consumer_status_out" | sed -n 's/^ctx:repo_root=//p' | head -n1)"
+    consumer_head="$(printf '%s\n' "$consumer_status_out" | sed -n 's/^ctx:head=//p' | head -n1)"
+    consumer_dirty="$(printf '%s\n' "$consumer_status_out" | sed -n 's/^ctx:dirty=//p' | head -n1)"
+    if ! guard_consumer_repo_distinct "$repo_root" "$consumer_root"; then
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-same-as-provider-repo\n'
+      return 1
+    fi
+  fi
+
   local wi_args=("$REF")
   [ -n "$ORG_FLAG" ] && wi_args+=(--org "$ORG_FLAG")
   [ -n "$RUBRIC_FLAG" ] && wi_args+=(--rubric "$RUBRIC_FLAG")
@@ -469,18 +561,21 @@ cmd_record() {
   req_hash="$(digest_string "$(extract_requirement_text "$wi_out")")"
 
   local key dir staging rubric_label symbols_label
-  key="$(plan_key_for "$item_org" "$item_id" "$repo_root")"
+  key="$(plan_key_for "$item_org" "$item_id" "$repo_root" "$consumer_root")"
   dir="$(plan_dir_for "$key")"
   rubric_label="${RUBRIC_FLAG:-default}"
   if [ "${#SYMBOLS[@]}" -gt 0 ]; then symbols_label="${SYMBOLS[*]}"; else symbols_label="none"; fi
 
   local prior_approved_at="" prior_approved_hash="" prior_approved_state="" prior_approved_head="" prior_approved_dirty="" prior_rejected_at=""
+  local prior_approved_consumer_head="" prior_approved_consumer_dirty=""
   if [ -f "$dir/plan.txt" ]; then
     prior_approved_at="$(read_field "$dir/plan.txt" approved_at 2>/dev/null || true)"
     prior_approved_hash="$(read_field "$dir/plan.txt" approved_requirement_hash 2>/dev/null || true)"
     prior_approved_state="$(read_field "$dir/plan.txt" approved_item_state 2>/dev/null || true)"
     prior_approved_head="$(read_field "$dir/plan.txt" approved_repo_head 2>/dev/null || true)"
     prior_approved_dirty="$(read_field "$dir/plan.txt" approved_repo_dirty 2>/dev/null || true)"
+    prior_approved_consumer_head="$(read_field "$dir/plan.txt" approved_consumer_repo_head 2>/dev/null || true)"
+    prior_approved_consumer_dirty="$(read_field "$dir/plan.txt" approved_consumer_repo_dirty 2>/dev/null || true)"
     prior_rejected_at="$(read_field "$dir/plan.txt" rejected_at 2>/dev/null || true)"
   fi
 
@@ -498,6 +593,9 @@ cmd_record() {
     printf 'work_item_title: %s\n' "$item_title"
     printf 'work_item_url: %s\n' "$item_url"
     printf 'repo_root: %s\n' "$repo_root"
+    if [ -n "$consumer_root" ]; then
+      printf 'consumer_repo_root: %s\n' "$consumer_root"
+    fi
     printf 'symbols: %s\n' "$symbols_label"
     printf 'rubric_path: %s\n' "$rubric_label"
     printf 'status: pending\n'
@@ -506,12 +604,20 @@ cmd_record() {
     printf 'recorded_item_state: %s\n' "$item_state"
     printf 'recorded_repo_head: %s\n' "$repo_head"
     printf 'recorded_repo_dirty: %s\n' "$repo_dirty"
+    if [ -n "$consumer_root" ]; then
+      printf 'recorded_consumer_repo_head: %s\n' "$consumer_head"
+      printf 'recorded_consumer_repo_dirty: %s\n' "$consumer_dirty"
+    fi
     if [ -n "$prior_approved_at" ]; then
       printf 'approved_at: %s\n' "$prior_approved_at"
       printf 'approved_requirement_hash: %s\n' "$prior_approved_hash"
       printf 'approved_item_state: %s\n' "$prior_approved_state"
       printf 'approved_repo_head: %s\n' "$prior_approved_head"
       printf 'approved_repo_dirty: %s\n' "$prior_approved_dirty"
+      if [ -n "$prior_approved_consumer_head" ]; then
+        printf 'approved_consumer_repo_head: %s\n' "$prior_approved_consumer_head"
+        printf 'approved_consumer_repo_dirty: %s\n' "$prior_approved_consumer_dirty"
+      fi
     fi
     [ -n "$prior_rejected_at" ] && printf 'rejected_at: %s\n' "$prior_rejected_at"
   } > "$staging/plan.txt"
@@ -524,6 +630,9 @@ cmd_record() {
   printf 'plan:work_item_id=%s\n' "$item_id"
   printf 'plan:work_item_title=%s\n' "$item_title"
   printf 'plan:repo_root=%s\n' "$repo_root"
+  if [ -n "$consumer_root" ]; then
+    printf 'plan:consumer_repo_root=%s\n' "$consumer_root"
+  fi
   printf 'plan:recorded_at=%s\n' "$now"
   printf 'plan:approval_status=pending\n'
 }
@@ -542,8 +651,17 @@ cmd_approve() {
     warn "Not inside a git repository (or --repo does not point into one): $REPO"
     return 1
   }
+  local consumer_root=""
+  if [ -n "$CONSUMER_REPO" ]; then
+    consumer_root="$(resolve_repo_root_local "$CONSUMER_REPO")" || {
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-unavailable\n'
+      warn "Not inside a git repository (or --consumer-repo does not point into one): $CONSUMER_REPO"
+      return 1
+    }
+  fi
   local key dir
-  key="$(plan_key_for "$RESOLVED_ORG" "$RESOLVED_ID" "$repo_root")"
+  key="$(plan_key_for "$RESOLVED_ORG" "$RESOLVED_ID" "$repo_root" "$consumer_root")"
   dir="$(plan_dir_for "$key")"
   if [ ! -f "$dir/plan.txt" ]; then
     printf 'plan:status=not_found\n'
@@ -552,14 +670,15 @@ cmd_approve() {
     return 1
   fi
 
-  local f_org f_id f_type f_title f_url f_repo f_symbols f_rubric
-  local f_rec_at f_rec_hash f_rec_state f_rec_head f_rec_dirty f_rejected_at
+  local f_org f_id f_type f_title f_url f_repo f_consumer_repo f_symbols f_rubric
+  local f_rec_at f_rec_hash f_rec_state f_rec_head f_rec_dirty f_rec_consumer_head f_rec_consumer_dirty f_rejected_at
   f_org="$(read_field "$dir/plan.txt" work_item_org)"
   f_id="$(read_field "$dir/plan.txt" work_item_id)"
   f_type="$(read_field "$dir/plan.txt" work_item_type)"
   f_title="$(read_field "$dir/plan.txt" work_item_title)"
   f_url="$(read_field "$dir/plan.txt" work_item_url)"
   f_repo="$(read_field "$dir/plan.txt" repo_root)"
+  f_consumer_repo="$(read_field "$dir/plan.txt" consumer_repo_root 2>/dev/null || true)"
   f_symbols="$(read_field "$dir/plan.txt" symbols)"
   f_rubric="$(read_field "$dir/plan.txt" rubric_path)"
   f_rec_at="$(read_field "$dir/plan.txt" recorded_at)"
@@ -567,6 +686,8 @@ cmd_approve() {
   f_rec_state="$(read_field "$dir/plan.txt" recorded_item_state)"
   f_rec_head="$(read_field "$dir/plan.txt" recorded_repo_head)"
   f_rec_dirty="$(read_field "$dir/plan.txt" recorded_repo_dirty)"
+  f_rec_consumer_head="$(read_field "$dir/plan.txt" recorded_consumer_repo_head 2>/dev/null || true)"
+  f_rec_consumer_dirty="$(read_field "$dir/plan.txt" recorded_consumer_repo_dirty 2>/dev/null || true)"
   f_rejected_at="$(read_field "$dir/plan.txt" rejected_at 2>/dev/null || true)"
 
   local now staging
@@ -581,6 +702,9 @@ cmd_approve() {
     printf 'work_item_title: %s\n' "$f_title"
     printf 'work_item_url: %s\n' "$f_url"
     printf 'repo_root: %s\n' "$f_repo"
+    if [ -n "$f_consumer_repo" ]; then
+      printf 'consumer_repo_root: %s\n' "$f_consumer_repo"
+    fi
     printf 'symbols: %s\n' "$f_symbols"
     printf 'rubric_path: %s\n' "$f_rubric"
     printf 'status: approved\n'
@@ -589,11 +713,19 @@ cmd_approve() {
     printf 'recorded_item_state: %s\n' "$f_rec_state"
     printf 'recorded_repo_head: %s\n' "$f_rec_head"
     printf 'recorded_repo_dirty: %s\n' "$f_rec_dirty"
+    if [ -n "$f_consumer_repo" ]; then
+      printf 'recorded_consumer_repo_head: %s\n' "$f_rec_consumer_head"
+      printf 'recorded_consumer_repo_dirty: %s\n' "$f_rec_consumer_dirty"
+    fi
     printf 'approved_at: %s\n' "$now"
     printf 'approved_requirement_hash: %s\n' "$f_rec_hash"
     printf 'approved_item_state: %s\n' "$f_rec_state"
     printf 'approved_repo_head: %s\n' "$f_rec_head"
     printf 'approved_repo_dirty: %s\n' "$f_rec_dirty"
+    if [ -n "$f_consumer_repo" ]; then
+      printf 'approved_consumer_repo_head: %s\n' "$f_rec_consumer_head"
+      printf 'approved_consumer_repo_dirty: %s\n' "$f_rec_consumer_dirty"
+    fi
     [ -n "$f_rejected_at" ] && printf 'rejected_at: %s\n' "$f_rejected_at"
   } > "$staging/plan.txt"
   rm -rf "$dir"
@@ -605,6 +737,9 @@ cmd_approve() {
   printf 'plan:approved_at=%s\n' "$now"
   printf 'plan:approved_repo_head=%s\n' "$f_rec_head"
   printf 'plan:approved_item_state=%s\n' "$f_rec_state"
+  if [ -n "$f_consumer_repo" ]; then
+    printf 'plan:approved_consumer_repo_head=%s\n' "$f_rec_consumer_head"
+  fi
 }
 
 cmd_reject() {
@@ -621,8 +756,17 @@ cmd_reject() {
     warn "Not inside a git repository (or --repo does not point into one): $REPO"
     return 1
   }
+  local consumer_root=""
+  if [ -n "$CONSUMER_REPO" ]; then
+    consumer_root="$(resolve_repo_root_local "$CONSUMER_REPO")" || {
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-unavailable\n'
+      warn "Not inside a git repository (or --consumer-repo does not point into one): $CONSUMER_REPO"
+      return 1
+    }
+  fi
   local key dir
-  key="$(plan_key_for "$RESOLVED_ORG" "$RESOLVED_ID" "$repo_root")"
+  key="$(plan_key_for "$RESOLVED_ORG" "$RESOLVED_ID" "$repo_root" "$consumer_root")"
   dir="$(plan_dir_for "$key")"
   if [ ! -f "$dir/plan.txt" ]; then
     printf 'plan:status=not_found\n'
@@ -631,15 +775,17 @@ cmd_reject() {
     return 1
   fi
 
-  local f_org f_id f_type f_title f_url f_repo f_symbols f_rubric
-  local f_rec_at f_rec_hash f_rec_state f_rec_head f_rec_dirty
+  local f_org f_id f_type f_title f_url f_repo f_consumer_repo f_symbols f_rubric
+  local f_rec_at f_rec_hash f_rec_state f_rec_head f_rec_dirty f_rec_consumer_head f_rec_consumer_dirty
   local f_approved_at f_approved_hash f_approved_state f_approved_head f_approved_dirty
+  local f_approved_consumer_head f_approved_consumer_dirty
   f_org="$(read_field "$dir/plan.txt" work_item_org)"
   f_id="$(read_field "$dir/plan.txt" work_item_id)"
   f_type="$(read_field "$dir/plan.txt" work_item_type)"
   f_title="$(read_field "$dir/plan.txt" work_item_title)"
   f_url="$(read_field "$dir/plan.txt" work_item_url)"
   f_repo="$(read_field "$dir/plan.txt" repo_root)"
+  f_consumer_repo="$(read_field "$dir/plan.txt" consumer_repo_root 2>/dev/null || true)"
   f_symbols="$(read_field "$dir/plan.txt" symbols)"
   f_rubric="$(read_field "$dir/plan.txt" rubric_path)"
   f_rec_at="$(read_field "$dir/plan.txt" recorded_at)"
@@ -647,11 +793,15 @@ cmd_reject() {
   f_rec_state="$(read_field "$dir/plan.txt" recorded_item_state)"
   f_rec_head="$(read_field "$dir/plan.txt" recorded_repo_head)"
   f_rec_dirty="$(read_field "$dir/plan.txt" recorded_repo_dirty)"
+  f_rec_consumer_head="$(read_field "$dir/plan.txt" recorded_consumer_repo_head 2>/dev/null || true)"
+  f_rec_consumer_dirty="$(read_field "$dir/plan.txt" recorded_consumer_repo_dirty 2>/dev/null || true)"
   f_approved_at="$(read_field "$dir/plan.txt" approved_at 2>/dev/null || true)"
   f_approved_hash="$(read_field "$dir/plan.txt" approved_requirement_hash 2>/dev/null || true)"
   f_approved_state="$(read_field "$dir/plan.txt" approved_item_state 2>/dev/null || true)"
   f_approved_head="$(read_field "$dir/plan.txt" approved_repo_head 2>/dev/null || true)"
   f_approved_dirty="$(read_field "$dir/plan.txt" approved_repo_dirty 2>/dev/null || true)"
+  f_approved_consumer_head="$(read_field "$dir/plan.txt" approved_consumer_repo_head 2>/dev/null || true)"
+  f_approved_consumer_dirty="$(read_field "$dir/plan.txt" approved_consumer_repo_dirty 2>/dev/null || true)"
 
   local now staging
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -665,6 +815,9 @@ cmd_reject() {
     printf 'work_item_title: %s\n' "$f_title"
     printf 'work_item_url: %s\n' "$f_url"
     printf 'repo_root: %s\n' "$f_repo"
+    if [ -n "$f_consumer_repo" ]; then
+      printf 'consumer_repo_root: %s\n' "$f_consumer_repo"
+    fi
     printf 'symbols: %s\n' "$f_symbols"
     printf 'rubric_path: %s\n' "$f_rubric"
     printf 'status: rejected\n'
@@ -673,12 +826,20 @@ cmd_reject() {
     printf 'recorded_item_state: %s\n' "$f_rec_state"
     printf 'recorded_repo_head: %s\n' "$f_rec_head"
     printf 'recorded_repo_dirty: %s\n' "$f_rec_dirty"
+    if [ -n "$f_consumer_repo" ]; then
+      printf 'recorded_consumer_repo_head: %s\n' "$f_rec_consumer_head"
+      printf 'recorded_consumer_repo_dirty: %s\n' "$f_rec_consumer_dirty"
+    fi
     if [ -n "$f_approved_at" ]; then
       printf 'approved_at: %s\n' "$f_approved_at"
       printf 'approved_requirement_hash: %s\n' "$f_approved_hash"
       printf 'approved_item_state: %s\n' "$f_approved_state"
       printf 'approved_repo_head: %s\n' "$f_approved_head"
       printf 'approved_repo_dirty: %s\n' "$f_approved_dirty"
+      if [ -n "$f_consumer_repo" ]; then
+        printf 'approved_consumer_repo_head: %s\n' "$f_approved_consumer_head"
+        printf 'approved_consumer_repo_dirty: %s\n' "$f_approved_consumer_dirty"
+      fi
     fi
     printf 'rejected_at: %s\n' "$now"
   } > "$staging/plan.txt"
@@ -705,8 +866,17 @@ cmd_show() {
     warn "Not inside a git repository (or --repo does not point into one): $REPO"
     return 1
   }
+  local consumer_root=""
+  if [ -n "$CONSUMER_REPO" ]; then
+    consumer_root="$(resolve_repo_root_local "$CONSUMER_REPO")" || {
+      printf 'plan:status=unavailable\n'
+      printf 'plan:reason=consumer-repo-unavailable\n'
+      warn "Not inside a git repository (or --consumer-repo does not point into one): $CONSUMER_REPO"
+      return 1
+    }
+  fi
   local key dir
-  key="$(plan_key_for "$RESOLVED_ORG" "$RESOLVED_ID" "$repo_root")"
+  key="$(plan_key_for "$RESOLVED_ORG" "$RESOLVED_ID" "$repo_root" "$consumer_root")"
   dir="$(plan_dir_for "$key")"
   if [ ! -f "$dir/plan.txt" ]; then
     printf 'plan:status=not_found\n'
@@ -722,6 +892,9 @@ cmd_show() {
   printf 'plan:work_item_title=%s\n' "$(read_field "$dir/plan.txt" work_item_title)"
   printf 'plan:work_item_url=%s\n' "$(read_field "$dir/plan.txt" work_item_url)"
   printf 'plan:repo_root=%s\n' "$(read_field "$dir/plan.txt" repo_root)"
+  local stored_consumer_repo
+  stored_consumer_repo="$(read_field "$dir/plan.txt" consumer_repo_root 2>/dev/null || true)"
+  [ -n "$stored_consumer_repo" ] && printf 'plan:consumer_repo_root=%s\n' "$stored_consumer_repo"
   printf 'plan:symbols=%s\n' "$(read_field "$dir/plan.txt" symbols)"
   local status
   status="$(read_field "$dir/plan.txt" status)"
@@ -761,6 +934,20 @@ cmd_show() {
   fi
   cur_head="$(printf '%s\n' "$status_out" | sed -n 's/^ctx:head=//p' | head -n1)"
 
+  local cur_consumer_head=""
+  if [ -n "$stored_consumer_repo" ]; then
+    local consumer_status_out consumer_status_rc
+    consumer_status_out="$(bash "$REPO_CONTEXT_SCRIPT" status "$CONSUMER_REPO")"
+    consumer_status_rc=$?
+    if [ "$consumer_status_rc" -ne 0 ]; then
+      printf 'plan:comparison=unavailable\n'
+      printf 'plan:comparison_reason=consumer-repo-unavailable\n'
+      printf 'plan:executable=no\n'
+      return 0
+    fi
+    cur_consumer_head="$(printf '%s\n' "$consumer_status_out" | sed -n 's/^ctx:head=//p' | head -n1)"
+  fi
+
   local wi_args=("$REF")
   [ -n "$ORG_FLAG" ] && wi_args+=(--org "$ORG_FLAG")
   [ -n "$RUBRIC_FLAG" ] && wi_args+=(--rubric "$RUBRIC_FLAG")
@@ -779,22 +966,29 @@ cmd_show() {
   cur_state="$(printf '%s\n' "$wi_out" | sed -n 's/^item:state=//p' | head -n1)"
   cur_req_hash="$(digest_string "$(extract_requirement_text "$wi_out")")"
 
-  local baseline_hash baseline_state baseline_head
+  local baseline_hash baseline_state baseline_head baseline_consumer_head
   if [ "$status" = "approved" ]; then
     baseline_hash="$(read_field "$dir/plan.txt" approved_requirement_hash)"
     baseline_state="$(read_field "$dir/plan.txt" approved_item_state)"
     baseline_head="$(read_field "$dir/plan.txt" approved_repo_head)"
+    baseline_consumer_head="$(read_field "$dir/plan.txt" approved_consumer_repo_head 2>/dev/null || true)"
   else
     baseline_hash="$(read_field "$dir/plan.txt" recorded_requirement_hash)"
     baseline_state="$(read_field "$dir/plan.txt" recorded_item_state)"
     baseline_head="$(read_field "$dir/plan.txt" recorded_repo_head)"
+    baseline_consumer_head="$(read_field "$dir/plan.txt" recorded_consumer_repo_head 2>/dev/null || true)"
   fi
 
-  local changed_req changed_state changed_head comparison executable
+  local changed_req changed_state changed_head changed_consumer_head comparison executable
   if [ "$cur_req_hash" = "$baseline_hash" ]; then changed_req=no; else changed_req=yes; fi
   if [ "$cur_state" = "$baseline_state" ]; then changed_state=no; else changed_state=yes; fi
   if [ "$cur_head" = "$baseline_head" ]; then changed_head=no; else changed_head=yes; fi
-  if [ "$changed_req" = no ] && [ "$changed_state" = no ] && [ "$changed_head" = no ]; then
+  if [ -n "$stored_consumer_repo" ]; then
+    if [ "$cur_consumer_head" = "$baseline_consumer_head" ]; then changed_consumer_head=no; else changed_consumer_head=yes; fi
+  else
+    changed_consumer_head=no
+  fi
+  if [ "$changed_req" = no ] && [ "$changed_state" = no ] && [ "$changed_head" = no ] && [ "$changed_consumer_head" = no ]; then
     comparison=unchanged
   else
     comparison=changed
@@ -810,6 +1004,10 @@ cmd_show() {
   printf 'plan:changed_repo_head=%s\n' "$changed_head"
   printf 'plan:current_item_state=%s\n' "$cur_state"
   printf 'plan:current_repo_head=%s\n' "$cur_head"
+  if [ -n "$stored_consumer_repo" ]; then
+    printf 'plan:changed_consumer_repo_head=%s\n' "$changed_consumer_head"
+    printf 'plan:current_consumer_repo_head=%s\n' "$cur_consumer_head"
+  fi
   printf 'plan:comparison=%s\n' "$comparison"
   printf 'plan:executable=%s\n' "$executable"
 }
@@ -824,14 +1022,15 @@ cmd_list() {
       [ -f "$d/plan.txt" ] || continue
       repo="$(read_field "$d/plan.txt" repo_root)"
       if [ -n "$REPO" ] && [ "$repo" != "$REPO" ]; then continue; fi
-      printf 'PLAN id=%s work_item_id=%s work_item_title=%s repo_root=%s status=%s recorded_at=%s approved_at=%s\n' \
+      printf 'PLAN id=%s work_item_id=%s work_item_title=%s repo_root=%s status=%s recorded_at=%s approved_at=%s consumer_repo_root=%s\n' \
         "$(basename "$d")" \
         "$(read_field "$d/plan.txt" work_item_id)" \
         "$(read_field "$d/plan.txt" work_item_title)" \
         "$repo" \
         "$(read_field "$d/plan.txt" status)" \
         "$(read_field "$d/plan.txt" recorded_at)" \
-        "$(read_field "$d/plan.txt" approved_at 2>/dev/null || echo none)"
+        "$(read_field "$d/plan.txt" approved_at 2>/dev/null || echo none)" \
+        "$(read_field "$d/plan.txt" consumer_repo_root 2>/dev/null || echo none)"
       count=$((count + 1))
     done
   fi

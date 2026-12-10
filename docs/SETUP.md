@@ -124,19 +124,22 @@ agentic-eng update                              # keep the toolkit and this repo
 Doing actual work with a skill, from a terminal instead of Kiro's chat:
 
 ```sh
-agentic-eng plan gather  <id-or-url> [--repo <path>] [--symbol <name>]...
-agentic-eng plan record  <id-or-url> [--repo <path>] --content-file <path>
-agentic-eng plan approve <id-or-url> [--repo <path>]
-agentic-eng plan reject  <id-or-url> [--repo <path>]
-agentic-eng plan show    <id-or-url> [--repo <path>]
+agentic-eng plan gather  <id-or-url> [--repo <path>] [--consumer-repo <path>] [--symbol <name>]...
+agentic-eng plan record  <id-or-url> [--repo <path>] [--consumer-repo <path>] --content-file <path>
+agentic-eng plan approve <id-or-url> [--repo <path>] [--consumer-repo <path>]
+agentic-eng plan reject  <id-or-url> [--repo <path>] [--consumer-repo <path>]
+agentic-eng plan show    <id-or-url> [--repo <path>] [--consumer-repo <path>]
 agentic-eng plan list    [--repo <path>]
 ```
 
 `--repo` defaults to the current directory's enclosing git repository when
-omitted. This is `solution-planning`'s whole command surface, reachable
-this way specifically so a plan can be driven from a terminal without
-needing Kiro's chat at all; no other skill in this toolkit has an
-`agentic-eng` subcommand of its own yet.
+omitted. `--consumer-repo` is only for a verified provider/consumer
+dependency across two repositories (PBI 298238); it's never auto-detected,
+since naming the second repository is a deliberate choice, not something to
+guess from the current directory. This is `solution-planning`'s whole
+command surface, reachable this way specifically so a plan can be driven
+from a terminal without needing Kiro's chat at all; no other skill in this
+toolkit has an `agentic-eng` subcommand of its own yet.
 
 Recovery commands, not part of normal use:
 
@@ -257,7 +260,16 @@ tree, and reported with a specific, actionable reason when a sibling
 script is missing and no override is given; explicit
 `--work-intake-script`/`--repo-context-script` overrides working with no
 sibling present at all; and a static check that the script contains no
-direct `az`/`ctags` invocation anywhere.
+direct `az`/`ctags` invocation anywhere. It also exercises `--consumer-repo`
+(PBI 298238): a verified provider/consumer relationship reported with
+evidence on both sides; an absent symbol reported as `unknown` without
+failing the command; a bad or self-referential `--consumer-repo` rejected
+with a specific reason before any relationship check runs; a single-repo
+and a cross-repo plan for the same item and provider stored as two
+distinct records; `approve`/`reject --consumer-repo` still succeeding with
+neither the fake `az` nor the fake indexer on `PATH`; drift isolated to the
+consumer repository alone reported as such; and a full cross-repo cycle
+reaching `executable=yes`.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:
@@ -359,6 +371,14 @@ which this repo's own dev environment doesn't have. Do this once, manually:
     `plan:changed_requirement_text=yes`. This is the one piece of the
     whole feature neither smoke test can exercise, since it's the actual
     network calls to Azure DevOps and the real work item being edited.
+11. With two real repositories where one actually calls a function defined
+    in the other (the same pair used for step 5's `relate` check works),
+    run `solution-plan.sh gather` with `--consumer-repo` and the real
+    symbol name, confirm `rel:status=supported` with evidence on both
+    sides, then `record`/`approve` and confirm `show --consumer-repo`
+    reports `plan:executable=yes`. Make a real commit in the consumer
+    repository only and confirm `show` now reports
+    `plan:changed_consumer_repo_head=yes` with `plan:changed_repo_head=no`.
 
 ## Uninstall
 

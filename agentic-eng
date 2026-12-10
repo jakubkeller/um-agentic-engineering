@@ -628,16 +628,18 @@ show_plan_help() {
   cat <<'EOF'
 agentic-eng plan: source-grounded implementation plans (solution-planning skill)
 
-  agentic-eng plan gather  <id-or-url> [--repo <path>] [--org <url>] [--rubric <path>] [--symbol <name>]...
-  agentic-eng plan record  <id-or-url> [--repo <path>] --content-file <path> [--symbol <name>]... [--org <url>] [--rubric <path>]
-  agentic-eng plan approve <id-or-url> [--repo <path>] [--org <url>]
-  agentic-eng plan reject  <id-or-url> [--repo <path>] [--org <url>]
-  agentic-eng plan show    <id-or-url> [--repo <path>] [--org <url>] [--rubric <path>]
+  agentic-eng plan gather  <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>] [--symbol <name>]...
+  agentic-eng plan record  <id-or-url> [--repo <path>] [--consumer-repo <path>] --content-file <path> [--symbol <name>]... [--org <url>] [--rubric <path>]
+  agentic-eng plan approve <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>]
+  agentic-eng plan reject  <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>]
+  agentic-eng plan show    <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>]
   agentic-eng plan list    [--repo <path>]
 
 --repo defaults to the current directory's enclosing git repository when
-omitted. Requires 'agentic-eng init' (or 'update') to have installed
-solution-planning first.
+omitted. --consumer-repo is only for a verified provider/consumer
+dependency across two repositories; it is never auto-detected, since
+naming the second repository is a deliberate choice. Requires
+'agentic-eng init' (or 'update') to have installed solution-planning first.
 EOF
 }
 

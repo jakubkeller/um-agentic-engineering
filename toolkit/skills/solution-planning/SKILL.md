@@ -1,9 +1,9 @@
 ---
 name: solution-planning
-description: Use when a ready Azure DevOps Product Backlog Item/User Story, Bug, or Task needs a reviewable implementation plan against a specific repository, e.g. "draft an implementation plan for PBI 12345", "plan this bug against this repo", "is there an approved plan for this item", "approve/reject this plan". Orchestrates the existing work-intake and repository-context skills rather than re-fetching Azure DevOps or re-indexing the repository itself, produces a source-referenced plan (affected components, concrete steps, risks, validation approach) labeling every piece of repository evidence confirmed or inferred, and stores it locally with an explicit pending/approved/rejected status. Never writes code, opens a PR, or treats an unapproved or drifted plan as executable.
+description: Use when a ready Azure DevOps Product Backlog Item/User Story, Bug, or Task needs a reviewable implementation plan against a repository, or a verified provider/consumer dependency across two repositories, e.g. "draft an implementation plan for PBI 12345", "plan this bug against this repo", "plan this coordinated change across these two repos", "is there an approved plan for this item", "approve/reject this plan". Orchestrates the existing work-intake and repository-context skills rather than re-fetching Azure DevOps or re-indexing the repository itself, produces a source-referenced plan (affected components, concrete steps, risks, validation approach) labeling every piece of repository evidence confirmed or inferred, and stores it locally with an explicit pending/approved/rejected status. Never writes code, opens a PR, or treats an unapproved or drifted plan as executable.
 metadata:
   author: um-agentic-engineering
-  version: 1.0.0
+  version: 1.1.0
 ---
 
 # Solution Planning
@@ -12,22 +12,26 @@ Turn one ready Azure DevOps work item (a Product Backlog Item/User Story,
 Bug, or Task) and one specific repository into a reviewable, source-grounded
 implementation plan, grounded in real evidence from both, with an explicit
 human approval or rejection recorded before anything downstream can treat it
-as executable. PBI 298236.
+as executable. PBI 298236. A second repository is also supported, but only
+for a **verified** provider/consumer dependency between two repositories
+(PBI 298238) - see the dedicated section below; never for two arbitrary
+repositories.
 
-This skill never writes code, opens a pull request, or plans across two
-repositories. It never calls `az` or an indexer directly: all Azure DevOps
-retrieval goes through the existing `work-intake` skill, and all repository
-intelligence goes through the existing `repository-context` skill. The only
+This skill never writes code or opens a pull request. It never calls `az`
+or an indexer directly: all Azure DevOps retrieval goes through the existing
+`work-intake` skill, and all repository intelligence (single-repo or
+cross-repo) goes through the existing `repository-context` skill. The only
 thing it ever writes is its own local plan-store record; the work item and
-the repository themselves are never modified.
+the repositories themselves are never modified.
 
 ## Steps
 
 1. Identify the work item ref (bare id, if this repository's own
    `docs/pbi/<id>.md`-style convention applies and an id is named, or a full
-   work item URL) and the **one** target repository root. Never accept or
-   assume a second repository: this skill has no cross-repo planning
-   surface at all, by design, not just by convention.
+   work item URL) and the **one** target repository root. A second
+   repository is only ever brought in for a verified provider/consumer
+   dependency (see "Cross-repository coordinated planning" below) - never
+   for two arbitrary, unrelated repositories.
 2. Find this skill's own installed directory (typically
    `~/.kiro/skills/solution-planning/`) and run, with no `--symbol` yet:
    ```
@@ -130,6 +134,63 @@ the repository themselves are never modified.
     never opens a pull request, never calls `az` or an indexer directly,
     and declines if asked to implement the approved plan itself, since that
     is explicitly out of scope here.
+
+## Cross-repository coordinated planning (provider/consumer)
+
+Use this when the work item describes a change that spans a **provider**
+repository (where a contract, function, or endpoint is defined) and a
+**consumer** repository (where it's called/used), and that dependency is
+verifiable, not just assumed. This reuses `repository-context`'s own
+`relate` call (PBI 298238) - it never builds a second dependency index, and
+it never plans across two repositories that aren't in a provider/consumer
+relationship for a specific named symbol.
+
+1. Identify both repository roots: the provider as `--repo`, the consumer
+   as the new `--consumer-repo`.
+2. Hypothesize symbols as in step 5 above, and also check whether a
+   relevant dependency was already confirmed in an earlier turn, via:
+   ```
+   bash <that-dir>/../repository-context/repo-context.sh relations-for "<provider-repo-root>"
+   ```
+   (the same technique the `cross-repo-dependency-awareness` steering file
+   uses) so an already-verified dependency isn't missed just because this
+   planning session started cold.
+3. Run `gather` with `--consumer-repo` and one or more `--symbol` flags:
+   ```
+   bash <that-dir>/solution-plan.sh gather "<id-or-work-item-url>" --repo "<provider-root>" --consumer-repo "<consumer-root>" --symbol "<name>" [--symbol "<name>"...]
+   ```
+   Each `>>>REPO-RELATION symbol=...>>>` block carries `rel:status=supported`
+   (real evidence on **both** sides) or `rel:status=unknown` (evidence
+   missing on at least one side) - read it exactly as plainly as
+   `repository-context`'s own guidance for `relate`: never infer or invent
+   a relationship just because two names sound related. `relate` requires
+   the **same literal symbol name** on both sides, so a contract that's
+   genuinely renamed across the boundary (common for HTTP APIs) can
+   legitimately report `unknown` despite a real dependency - report that as
+   a possible/unknown impact, never as "no dependency."
+4. Label evidence at **two layers**, both named explicitly in the
+   narrative: each `PROVIDER`/`CONSUMER` line's own
+   `confidence=confirmed|inferred` (same as a single-repo `RESULT`), and the
+   relationship-level `rel:status=supported|unknown` on top of that. Use
+   each hit's `kind=` (e.g. `function` vs `reference`) to judge which side
+   defines the contract and which side merely calls it - that's what
+   grounds the ordering judgment in the next step, not something to
+   compute separately.
+5. Compose one combined narrative, every sentence tagged confirmed fact or
+   your own assessment as usual: affected components **per repository**,
+   compatibility considerations (what the provider-side change could break
+   for the consumer), ordered work (which repository merges/ships first -
+   grounded in the real evidence and the item's own criteria, never
+   assumed by default convention), and validation **per repository**.
+6. Same mechanics as the single-repo flow from here: write the narrative to
+   a file and run `record ... --consumer-repo "<consumer-root>" --content-file "<path>"`,
+   then `approve`/`reject ... --consumer-repo "<consumer-root>"` only on
+   explicit instruction, then `show ... --consumer-repo "<consumer-root>"`
+   to retrieve or re-check later. A single-repo plan and a cross-repo plan
+   for the same item+provider are stored as separate records (one isn't
+   promoted into the other); `plan:changed_consumer_repo_head` reports
+   drift in the consumer repository specifically, folded into the same
+   `plan:comparison`/`plan:executable` facts as before.
 
 ## Notes
 
