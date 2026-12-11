@@ -58,7 +58,12 @@ onto a workstation.
   against the item's requirement text, its state, and the repository's
   commit, so a later retrieval can tell whether anything material
   changed since the plan was last reviewed rather than trusting a stale
-  approval. A
+  approval. PBI 298238 extends the same script/skill with
+  `--consumer-repo`, for a verified provider/consumer dependency across
+  two repositories: it reuses `repo-context.sh`'s own `relate` call rather
+  than building a second dependency index or a separate planning engine,
+  and stores a cross-repo plan as its own distinct record (never merged
+  with a single-repo plan for the same item and provider). A
   skill's folder may also hold a companion deterministic script alongside
   its `SKILL.md` (see `repository-context/repo-context.sh` and
   `work-intake/work-intake.sh`) when its logic needs to be testable, not

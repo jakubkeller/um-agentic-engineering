@@ -181,6 +181,24 @@ function calculate_total() {
 EOF
 ( cd "$REPO1" && git add -A && git_q commit -m "initial" )
 
+# REPO2: a consumer fixture for the cross-repo (PBI 298238) scenarios below.
+# References calculate_total (defined in REPO1) so repo-context.sh relate
+# reports rel:status=supported for that symbol, and never_called_anywhere
+# isn't referenced anywhere so relate reports rel:status=unknown for it.
+REPO2="$(new_tmp_dir)/repo2"
+init_fixture_repo "$REPO2"
+cat > "$REPO2/client.sh" <<'EOF'
+#!/usr/bin/env bash
+calculate_total
+EOF
+( cd "$REPO2" && git add -A && git_q commit -m "initial" )
+# repo-context.sh resolves repo roots via `git rev-parse --show-toplevel`,
+# which resolves symlinks (e.g. macOS's /var is a symlink to /private/var); solution-plan.sh
+# then stores/prints that resolved form, not the raw $REPO2 path built above.
+# Comparisons below must use this resolved form, same as $REPO1 implicitly
+# already matches because the existing scenarios never string-compare it.
+REPO2_RESOLVED="$(cd "$REPO2" && git rev-parse --show-toplevel)"
+
 #############################################################################
 echo "--- scenario 1: happy path (gather, then record, then approve, then show executable=yes) ---"
 #############################################################################
@@ -489,6 +507,154 @@ if grep -qi 'ctags' "$SOLUTION_PLAN"; then
   bad "scenario 17: solution-plan.sh contains a direct ctags reference"
 else
   ok "scenario 17: solution-plan.sh contains no direct ctags reference"
+fi
+
+#############################################################################
+echo "--- scenario 18: gather --consumer-repo reports a verified cross-repo relationship (PBI 298238) ---"
+#############################################################################
+mk_pbi_fixture 9018 "Cross-repo change" "New" "Provider change used by a consumer." "Both sides must agree."
+run "$HOME_MAIN" gather 9018 --repo "$REPO1" --consumer-repo "$REPO2" --symbol calculate_total --org "$ORG"
+if [ "$RUN_EXIT" -eq 0 ] \
+   && printf '%s\n' "$RUN_OUT" | grep -q '^>>>CONSUMER-REPO-STATUS>>>$' \
+   && printf '%s\n' "$RUN_OUT" | grep -q "^ctx:repo_root=$REPO2_RESOLVED\$" \
+   && printf '%s\n' "$RUN_OUT" | grep -q '^>>>REPO-RELATION symbol=calculate_total>>>$' \
+   && printf '%s\n' "$RUN_OUT" | grep -q '^rel:status=supported$' \
+   && printf '%s\n' "$RUN_OUT" | grep -q '^PROVIDER symbol=calculate_total .*confidence=confirmed$' \
+   && printf '%s\n' "$RUN_OUT" | grep -q '^CONSUMER symbol=calculate_total .*confidence=inferred$'; then
+  ok "scenario 18: gather --consumer-repo reports rel:status=supported with both sides' evidence"
+else
+  bad "scenario 18: gather --consumer-repo did not report a verified relationship: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 19: gather --consumer-repo on an absent symbol reports unknown, not a failure ---"
+#############################################################################
+run "$HOME_MAIN" gather 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG" \
+  --symbol calculate_total --symbol never_called_anywhere
+if [ "$RUN_EXIT" -eq 0 ] && printf '%s\n' "$RUN_OUT" | grep -q '^rel:status=unknown$'; then
+  ok "scenario 19: gather --consumer-repo reports rel:status=unknown for an absent symbol without failing"
+else
+  bad "scenario 19: gather --consumer-repo did not report unknown/exit 0 for an absent symbol: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 20: gather --consumer-repo pointing nowhere is reported distinctly ---"
+#############################################################################
+run "$HOME_MAIN" gather 9018 --repo "$REPO1" --consumer-repo "$(new_tmp_dir)/does-not-exist" --org "$ORG"
+if [ "$RUN_EXIT" -ne 0 ] && [ "$(plan_field reason)" = "consumer-repo-unavailable" ]; then
+  ok "scenario 20: gather reports consumer-repo-unavailable for a bad --consumer-repo"
+else
+  bad "scenario 20: gather did not report consumer-repo-unavailable: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 21: --consumer-repo same as --repo is rejected before any relate call ---"
+#############################################################################
+run "$HOME_MAIN" gather 9018 --repo "$REPO1" --consumer-repo "$REPO1" --org "$ORG"
+if [ "$RUN_EXIT" -ne 0 ] && [ "$(plan_field reason)" = "consumer-repo-same-as-provider-repo" ]; then
+  ok "scenario 21: gather rejects a --consumer-repo identical to --repo"
+else
+  bad "scenario 21: gather did not reject a self-referential consumer repo: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 22: record/show --consumer-repo stores and reports the consumer repo root ---"
+#############################################################################
+CONTENT22="$(new_tmp_dir)/plan.md"
+printf '# Cross-repo plan for 9018\n\nProvider: lib.sh. Consumer: client.sh.\n' > "$CONTENT22"
+run "$HOME_MAIN" record 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG" --content-file "$CONTENT22"
+if [ "$RUN_EXIT" -eq 0 ] && [ "$(plan_field consumer_repo_root)" = "$REPO2_RESOLVED" ]; then
+  ok "scenario 22: record --consumer-repo reports plan:consumer_repo_root"
+else
+  bad "scenario 22: record --consumer-repo did not report plan:consumer_repo_root: $RUN_OUT"
+fi
+run "$HOME_MAIN" show 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG"
+if [ "$(plan_field consumer_repo_root)" = "$REPO2_RESOLVED" ] && [ -n "$(plan_field current_consumer_repo_head)" ]; then
+  ok "scenario 22: show --consumer-repo reports the stored and current consumer repo head"
+else
+  bad "scenario 22: show --consumer-repo did not report consumer repo facts: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 23: single-repo and cross-repo plans for the same item+provider are separate records ---"
+#############################################################################
+CONTENT23="$(new_tmp_dir)/plan.md"
+printf 'Single-repo plan for 9018.\n' > "$CONTENT23"
+run "$HOME_MAIN" record 9018 --repo "$REPO1" --org "$ORG" --content-file "$CONTENT23"
+run "$HOME_MAIN" list --repo "$REPO1"
+if printf '%s\n' "$RUN_OUT" | grep -q 'work_item_id=9018 .*consumer_repo_root=none' \
+   && printf '%s\n' "$RUN_OUT" | grep -q "work_item_id=9018 .*consumer_repo_root=$REPO2_RESOLVED"; then
+  ok "scenario 23: list shows distinct single-repo and cross-repo records for the same item+provider"
+else
+  bad "scenario 23: list did not show two distinct records for the same item+provider: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 24: approve/reject --consumer-repo stay fully offline and carry the field forward ---"
+#############################################################################
+RUN_OUT="$(AGENTIC_TOOLKIT_HOME="$HOME_MAIN" PATH="$NO_FAKE_PATH" bash "$SOLUTION_PLAN" approve 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG" 2>&1)"
+RUN_EXIT=$?
+if [ "$RUN_EXIT" -eq 0 ] && [ "$(plan_field approval_status)" = "approved" ] && [ -n "$(plan_field approved_consumer_repo_head)" ]; then
+  ok "scenario 24: approve --consumer-repo works offline and reports approved_consumer_repo_head"
+else
+  bad "scenario 24: approve --consumer-repo failed offline or lost the consumer head: $RUN_OUT"
+fi
+RUN_OUT="$(AGENTIC_TOOLKIT_HOME="$HOME_MAIN" PATH="$NO_FAKE_PATH" bash "$SOLUTION_PLAN" reject 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG" 2>&1)"
+RUN_EXIT=$?
+if [ "$RUN_EXIT" -eq 0 ] && [ "$(plan_field approval_status)" = "rejected" ]; then
+  ok "scenario 24: reject --consumer-repo works offline"
+else
+  bad "scenario 24: reject --consumer-repo failed offline: $RUN_OUT"
+fi
+run "$HOME_MAIN" show 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG"
+if [ -n "$(plan_field approved_at)" ]; then
+  ok "scenario 24: a rejected cross-repo plan still carries its prior approved_* history forward"
+else
+  bad "scenario 24: a rejected cross-repo plan lost its prior approved_* history: $RUN_OUT"
+fi
+run "$HOME_MAIN" approve 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG"
+
+#############################################################################
+echo "--- scenario 25: cross-repo drift isolated to the consumer repo ---"
+#############################################################################
+( cd "$REPO2" && echo "# bump for cross-repo drift test" >> client.sh && git add -A && git_q commit -m "bump consumer" )
+run "$HOME_MAIN" show 9018 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG"
+if [ "$(plan_field changed_consumer_repo_head)" = "yes" ] \
+   && [ "$(plan_field changed_repo_head)" = "no" ] \
+   && [ "$(plan_field comparison)" = "changed" ] \
+   && [ "$(plan_field executable)" = "no" ]; then
+  ok "scenario 25: show reports consumer-repo-only drift"
+else
+  bad "scenario 25: show did not report consumer-repo-only drift: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 26: full cross-repo happy path reaches executable=yes ---"
+#############################################################################
+mk_pbi_fixture 9026 "Clean cross-repo change" "New" "Provider change used by a consumer." "Both sides must agree."
+CONTENT26="$(new_tmp_dir)/plan.md"
+printf '# Cross-repo plan for 9026\n' > "$CONTENT26"
+run "$HOME_MAIN" record 9026 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG" --content-file "$CONTENT26"
+run "$HOME_MAIN" approve 9026 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG"
+run "$HOME_MAIN" show 9026 --repo "$REPO1" --consumer-repo "$REPO2" --org "$ORG"
+if [ "$(plan_field comparison)" = "unchanged" ] && [ "$(plan_field executable)" = "yes" ]; then
+  ok "scenario 26: full cross-repo happy path reaches executable=yes"
+else
+  bad "scenario 26: full cross-repo happy path did not reach executable=yes: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 27: static check still clean after the cross-repo diff ---"
+#############################################################################
+if grep -q 'az boards' "$SOLUTION_PLAN" || grep -q 'az extension' "$SOLUTION_PLAN"; then
+  bad "scenario 27: solution-plan.sh contains a literal az boards/az extension invocation"
+else
+  ok "scenario 27: solution-plan.sh contains no literal az boards/az extension invocation"
+fi
+if grep -qi 'ctags' "$SOLUTION_PLAN"; then
+  bad "scenario 27: solution-plan.sh contains a direct ctags reference"
+else
+  ok "scenario 27: solution-plan.sh contains no direct ctags reference"
 fi
 
 #############################################################################

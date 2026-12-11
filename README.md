@@ -88,7 +88,11 @@ repository — nothing to import or configure per-repo:
   reachable through `agentic-eng` directly (`agentic-eng plan gather
   <id-or-url>`, then `record`/`approve`/`reject`/`show`/`list`; `--repo`
   defaults to the current directory's repo when omitted), rather than only
-  through Kiro's own chat.
+  through Kiro's own chat. A second repository is also supported, but only
+  for a verified provider/consumer dependency between two repositories
+  (`--consumer-repo`, reusing `repository-context`'s own cross-repo `relate`
+  check), producing one combined plan with affected components, ordering,
+  and validation for both sides, never two arbitrary repositories.
 
 All four skills are read-only against Azure DevOps and the repositories
 they examine (`install-hooks` only ever touches a repository's own local,
