@@ -16,6 +16,7 @@
 #
 # Everything else below is a less-common/recovery command, not part of the
 # normal flow:
+#   agentic-eng whereis <id>  Where is a work item in Sandbox/Dev/Test/Stage/Prod?
 #   agentic-eng version     Show installed version and (if reachable) the latest available.
 #   agentic-eng rollback    Restore the previously installed release. Works offline.
 #   agentic-eng uninstall   Remove everything agentic-eng has installed.
@@ -88,6 +89,13 @@ your PATH. There is no behavior difference.)
                            solution-planning skill (gather/record/approve/
                            reject/show/list). Run 'agentic-eng plan --help'
                            for the full surface.
+
+  agentic-eng whereis <work-item-id-or-url> [--org <url>] [--project <name>] [--raw]
+                           Where is this PBI/Bug/Task in the Sandbox, Dev,
+                           Test, Stage, Prod flow? Follows the linked PR to
+                           the <repo>-build and <repo>-release pipeline
+                           runs, via the work-status skill. Read-only;
+                           needs 'az login' and the azure-devops extension.
 
 Less common/recovery commands:
   agentic-eng version     Show installed version and (if reachable) the latest available.
@@ -685,6 +693,40 @@ do_plan() {
   esac
 }
 
+show_whereis_help() {
+  cat <<'EOF'
+agentic-eng whereis <work-item-id-or-url> [options]
+
+Reports where one Azure DevOps work item (PBI, Bug, or Task) is in the
+Sandbox -> Dev -> Test -> Stage -> Prod flow. It follows the work item's
+linked pull request(s) to the repository's <repo>-build and <repo>-release
+pipelines and checks whether the PR's merge commit is in each run.
+
+Options:
+  --org <url>              Azure DevOps organization (default: az devops configure)
+  --project <name>         Project (default: az devops configure)
+  --build-suffix <s>       Build pipeline suffix (default: -build)
+  --release-suffix <s>     Release pipeline suffix (default: -release)
+  --top <n>                Runs to inspect per pipeline (default: 30)
+  --raw                    key:value lines instead of a report
+
+Read-only. Takes 30 to 90 seconds. Requires 'az login', the azure-devops
+extension, and python3. Requires 'agentic-eng init' (or 'update') to have
+installed the work-status skill first.
+EOF
+}
+
+# do_whereis: the terminal entry point to the work-status skill. Unlike
+# plan, it needs no repository: a work item id or URL is enough.
+do_whereis() {
+  case "${1:-}" in
+    --help|-h|help|"") show_whereis_help; return 0 ;;
+  esac
+  local script="$SKILLS_DIR/work-status/work-status.sh"
+  [ -f "$script" ] || fail "work-status is not installed at $script. Run 'agentic-eng init' (or 'agentic-eng update') first."
+  bash "$script" status "$@"
+}
+
 ACTION="${1:-}"
 [ "$#" -gt 0 ] && shift
 case "$ACTION" in
@@ -695,6 +737,7 @@ case "$ACTION" in
   rollback) do_rollback ;;
   uninstall) do_uninstall ;;
   plan) do_plan "$@" ;;
+  whereis) do_whereis "$@" ;;
   --help|-h|help|"") show_help ;;
   *) fail "Unknown command: $ACTION (see --help)" ;;
 esac

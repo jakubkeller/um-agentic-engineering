@@ -63,7 +63,14 @@ onto a workstation.
   two repositories: it reuses `repo-context.sh`'s own `relate` call rather
   than building a second dependency index or a separate planning engine,
   and stores a cross-repo plan as its own distinct record (never merged
-  with a single-repo plan for the same item and provider). A
+  with a single-repo plan for the same item and provider). Also
+  contains `work-status` (where is a work item in the
+  Sandbox/Dev/Test/Stage/Prod flow?): it follows a work item's linked
+  pull request to the repository's `<repo>-build` and `<repo>-release`
+  pipeline runs and checks, through Azure DevOps's commit-compare API,
+  whether the PR's merge commit is in each run. Read-only, and also
+  reachable from a terminal as `agentic-eng whereis <id>`. It needs
+  `python3` as well as `az`. A
   skill's folder may also hold a companion deterministic script alongside
   its `SKILL.md` (see `repository-context/repo-context.sh` and
   `work-intake/work-intake.sh`) when its logic needs to be testable, not

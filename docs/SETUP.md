@@ -111,6 +111,20 @@ otherwise it's skipped and you can turn it on later the same way.
 > installing an arbitrary branch. This is intentional — see
 > `docs/TROUBLESHOOTING.md`.
 
+## Cutting a release (maintainers)
+
+`agentic-eng init|update` install the highest `vX.Y.Z` tag, so a release is
+a tag. Tags are created by the normal gitflow release finish
+(`git flow release finish`), which merges to `main`, tags it, and merges
+back to `develop`. Two things matter for the toolkit:
+
+- The tag must be named `vX.Y.Z` (with the leading `v`). Set the gitflow
+  version tag prefix to `v` if it isn't already.
+- Push the tag (`git push origin --tags`). `agentic-eng` only sees tags on
+  origin.
+
+Deleting a wrong tag is manual: `git push origin --delete vX.Y.Z`.
+
 ## Day-to-day commands
 
 The two that matter:
@@ -138,8 +152,25 @@ dependency across two repositories (PBI 298238); it's never auto-detected,
 since naming the second repository is a deliberate choice, not something to
 guess from the current directory. This is `solution-planning`'s whole
 command surface, reachable this way specifically so a plan can be driven
-from a terminal without needing Kiro's chat at all; no other skill in this
-toolkit has an `agentic-eng` subcommand of its own yet.
+from a terminal without needing Kiro's chat at all. `work-status` is the
+other skill with its own subcommand, `agentic-eng whereis`, below.
+
+Where is a work item in the delivery flow (Sandbox, Dev, Test, Stage, Prod)?
+Read-only; needs `az login` and the `azure-devops` extension:
+
+```sh
+agentic-eng whereis <work-item-id-or-url> [--org <url>] [--project <name>] [--raw]
+```
+
+It follows the work item's linked pull request(s) to the `<repo>-build` and
+`<repo>-release` pipelines and checks whether the PR's merge commit is in
+each run (so it assumes that pipeline naming; `--build-suffix` and
+`--release-suffix` change it). Org and project default to
+`az devops configure -l`. It takes 30 to 90 seconds. Sandbox is often
+reported as unknown for a merged PR, because Azure DevOps usually drops PR
+builds after the PR completes. A change cherry-picked straight onto a
+release branch has a different commit and isn't detected. `--raw` prints
+`key:value` lines for scripts.
 
 Recovery commands, not part of normal use:
 
@@ -164,6 +195,7 @@ your real `~/.kiro`:
 ./scripts/repo-context-smoke-test.sh
 ./scripts/work-intake-smoke-test.sh
 ./scripts/solution-planning-smoke-test.sh
+./scripts/work-status-smoke-test.sh
 ```
 
 The first confirms: install, idempotent re-install, version reporting (both
@@ -270,6 +302,19 @@ distinct records; `approve`/`reject --consumer-repo` still succeeding with
 neither the fake `az` nor the fake indexer on `PATH`; drift isolated to the
 consumer repository alone reported as such; and a full cross-repo cycle
 reaching `executable=yes`.
+
+The fifth exercises `work-status`'s `work-status.sh` and `agentic-eng
+whereis` against a fake `az` serving a JSON fixture (no live Azure DevOps):
+a PBI in a develop build and a release run (Test deployed, Stage
+in-progress, Prod pending); a PBI merged to develop but missing from the
+latest release, reported as not deployed with that release named; the
+human-readable report versus `--raw` `key:value` output; a PBI with no
+linked PR; an active PR; several linked PRs; a non-existent work item;
+a missing `az login` (readable message and non-zero exit, versus
+`item:status=unavailable` and exit 0 under `--raw`); a check that every
+`az` call across all scenarios was a read; and `agentic-eng whereis`
+failing clearly before the skill is installed, printing help without it,
+and running the installed skill.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:

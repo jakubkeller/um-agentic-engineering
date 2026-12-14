@@ -73,6 +73,14 @@ repository — nothing to import or configure per-repo:
   and a missing or invalid QA Effort is its own reported gap, never
   treated as zero. Requires the [Azure CLI](https://learn.microsoft.com/cli/azure/)
   (`az`, already `az login`'d); see [docs/SETUP.md](docs/SETUP.md).
+- `work-status`: where is a work item in the delivery flow? Ask Kiro
+  ("where is PBI 308928?", "has it been deployed to Test?") or run
+  `agentic-eng whereis 308928` from a terminal. It follows the item's
+  linked pull request to the repository's `<repo>-build` and
+  `<repo>-release` pipelines and reports Sandbox, Dev, Test, Stage and
+  Prod, by checking whether the PR's merge commit is in each run.
+  Read-only; needs `az login` and the `azure-devops` extension. See
+  [docs/SETUP.md](docs/SETUP.md).
 - `solution-planning`: given one already-ready work item and one specific
   repository, produces a source-referenced implementation plan (affected
   components, concrete steps, risks, validation approach), reusing
