@@ -114,14 +114,30 @@ otherwise it's skipped and you can turn it on later the same way.
 ## Cutting a release (maintainers)
 
 `agentic-eng init|update` install the highest `vX.Y.Z` tag, so a release is
-a tag. Tags are created by the normal gitflow release finish
-(`git flow release finish`), which merges to `main`, tags it, and merges
-back to `develop`. Two things matter for the toolkit:
+a tag. Tags are created by the shared gitflow finish template
+(`gitflow/finish-branch-template.yml` in `ado-pipeline-templates`), the same
+one other NUCLEUS repos run after their production deploy. Branch policies
+block running `git flow finish` locally.
 
-- The tag must be named `vX.Y.Z` (with the leading `v`). Set the gitflow
-  version tag prefix to `v` if it isn't already.
-- Push the tag (`git push origin --tags`). `agentic-eng` only sees tags on
-  origin.
+This repo calls it from `.azure-pipelines/deploy.yaml`:
+
+1. Create a release branch from `develop` named `release/vX.Y.Z`, for
+   example `release/v1.0.2`. The leading `v` is required. The finish
+   template doesn't set a tag prefix, so the tag is named exactly like the
+   branch version, and `agentic-eng` only installs `vX.Y.Z` tags.
+2. Pushing the branch triggers the pipeline. The `Deploy_prod` stage checks
+   that the version is `vX.Y.Z`, that the tag doesn't exist yet and is
+   higher than the latest one, and that every `scripts/*smoke-test.sh`
+   passes.
+3. The gitflow finish stage then waits for a manual approval (it times out
+   after one hour; rerun the stage if it does). After approval it merges to
+   `main`, creates and pushes the tag, merges back to `develop` and deletes
+   the release branch.
+
+Hotfixes work the same way with a `hotfix/vX.Y.Z` branch cut from `main`.
+
+The pipeline needs one-time setup in Azure DevOps: create a pipeline from
+the existing YAML file `/.azure-pipelines/deploy.yaml`.
 
 Deleting a wrong tag is manual: `git push origin --delete vX.Y.Z`.
 

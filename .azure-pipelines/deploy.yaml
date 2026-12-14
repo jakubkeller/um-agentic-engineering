@@ -1,0 +1,90 @@
+# Release pipeline for um-agentic-engineering.
+#
+# This repo has nothing to deploy. A release is a vX.Y.Z git tag, which
+# `agentic-eng init|update` installs. The tag is created by the shared
+# gitflow finish template in ado-pipeline-templates, the same one every
+# other NUCLEUS repo calls after its production deploy.
+#
+# Flow: push a release/vX.Y.Z (or hotfix/vX.Y.Z) branch. The Deploy_prod
+# stage validates the version and runs the smoke tests. The gitflow finish
+# stage then waits for a manual approval, merges to main, creates the tag,
+# merges back to develop and deletes the branch.
+#
+# The branch must be named with the leading "v" (release/v1.0.2, not
+# release/1.0.2). The finish template runs `git flow init --defaults`, which
+# sets no tag prefix, so the tag name is the branch version as-is, and
+# agentic-eng ignores tags that don't match vX.Y.Z.
+#
+# One-time setup in Azure DevOps (no file can do this): Pipelines > New
+# pipeline > Azure Repos Git > um-agentic-engineering > Existing Azure
+# Pipelines YAML file > /.azure-pipelines/deploy.yaml.
+
+trigger:
+  branches:
+    include:
+    - release/*
+    - hotfix/*
+
+pr: none
+
+resources:
+  repositories:
+  - repository: templates
+    type: git
+    name: ado-pipeline-templates
+
+stages:
+# Stands in for a production deploy. The finish template depends on a stage
+# named Deploy_prod succeeding.
+- stage: Deploy_prod
+  displayName: "Validate release ${{ variables['Build.SourceBranchName'] }}"
+  jobs:
+  - job: Validate
+    displayName: "Validate version and run smoke tests"
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+    - checkout: self
+      fetchDepth: 0
+      fetchTags: true
+
+    - script: |
+        set -euo pipefail
+        branch="${BUILD_SOURCEBRANCH#refs/heads/}"
+        version="${branch#*/}"
+        echo "Branch: $branch"
+        echo "Tag to be created by gitflow finish: $version"
+
+        if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "##vso[task.logissue type=error]Branch version '$version' is not vX.Y.Z. Name the branch like release/v1.0.2 so the tag matches what agentic-eng installs."
+          exit 1
+        fi
+
+        git fetch --tags --force origin
+        if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+          echo "##vso[task.logissue type=error]Tag $version already exists."
+          exit 1
+        fi
+
+        latest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+        echo "Latest existing tag: ${latest:-none}"
+        if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)" != "$version" ]; then
+          echo "##vso[task.logissue type=error]$version is not higher than the latest tag $latest."
+          exit 1
+        fi
+      displayName: "Check release version"
+
+    - script: |
+        set -uo pipefail
+        status=0
+        for t in scripts/*smoke-test.sh; do
+          echo "=== $t"
+          bash "$t" || status=1
+        done
+        exit $status
+      displayName: "Run smoke tests"
+
+- template: gitflow/finish-branch-template.yml@templates
+  parameters:
+    srcBranch: ${{ variables['Build.SourceBranch'] }}
+    prodStageName: "Deploy_prod"
