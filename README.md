@@ -111,19 +111,28 @@ repository — nothing to import or configure per-repo:
   Features, so the agent performs or attempts each directly and reports
   the real outcome (`success`/`failure`/`unavailable`) rather than a
   faked one. Computes one branch name per delivery, once, from the item's
-  own type and title -- `feature/<id>-<slug>`, or `fix/<id>-<slug>` for a
-  Bug -- and refuses to record implementation as done from any other
+  own type and title (`feature/<id>-<slug>`, or `fix/<id>-<slug>` for a
+  Bug), and refuses to record implementation as done from any other
   branch, without `--force`, so work can never land somewhere other than
-  its own delivery's branch. One command covers both starting and picking
-  back up: it
+  its own delivery's branch, or (without `--force`) while the repository
+  is still dirty, so implementation is only ever recorded against a real
+  commit. Never commits on the engineer's own behalf either, by default:
+  `auto_commit` starts `no` and only ever becomes `yes` once the engineer
+  passes `--commit`, remembered for the rest of that delivery. When a PR
+  is opened, its title/description are generated the same way the
+  `pr-description` skill does (the repo's own template, filled from the
+  real diff), and recording that stage as done is refused, without
+  `--force`, unless the PR's own text actually references the originating
+  work item. One command covers both starting and picking back up: it
   auto-detects whether this item has been worked on before, and if so
   re-checks the repository's actual Git history against what was recorded
   before trusting any already-complete stage, so saying "work on it"
   again after an interruption never repeats finished work or opens a
   duplicate PR. Tracks per-stage retries with a bound. The engineer is
   never expected to track or drive individual stages by hand; the agent
-  loops through them on its own, stopping only for the plan-approval gate
-  or a genuine blocker. `--repo` defaults the same way `plan` does. The
+  loops through them on its own, stopping only for the plan-approval gate,
+  a commit it isn't allowed to make itself, or a genuine blocker. `--repo`
+  defaults the same way `plan` does. The
   lower-level primitives this is built from (`begin`/`status`/`advance`/
   `resume`/`reset-stage`/`list`) exist under `agentic-eng deliver --help`
   for recovery, not day-to-day use.

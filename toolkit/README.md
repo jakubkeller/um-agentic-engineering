@@ -83,10 +83,20 @@ onto a workstation.
   agent performs or attempts each directly and reports the real outcome
   through `advance`, including `unavailable` for a capability that isn't
   installed yet, rather than a faked success. It computes one branch name
-  per delivery, once, from the item's own type and title --
-  `feature/<id>-<slug>`, or `fix/<id>-<slug>` for a Bug -- and
+  per delivery, once, from the item's own type and title
+  (`feature/<id>-<slug>`, or `fix/<id>-<slug>` for a Bug), and
   `implementation`'s own `advance --outcome success` refuses to record
-  from any other branch without `--force`. It stores lightweight stage
+  from any other branch, or while the repository is dirty, without
+  `--force`. It never commits on the engineer's own behalf either, by
+  default (`auto_commit` starts `no`, only ever becomes `yes` once
+  `--commit` is passed to `work`/`begin`, and stays that way for the rest
+  of the delivery). `pr-creation`'s own `advance --outcome success` needs
+  `--evidence-file <path>` holding the PR's real title/description text
+  and refuses, without `--force`, unless that text actually references
+  the originating work item. That text is written using the same
+  mechanics the `pr-description` skill uses, spelled out directly in
+  SKILL.md rather than assumed available, since Kiro (unlike Claude Code)
+  has no guaranteed access to that skill. It stores lightweight stage
   records under
   `~/.kiro/.um-agentic-engineering/pbi-deliveries/<key>/delivery.txt`,
   bounds retries per stage (`--max-retries`, default 3, blocking the

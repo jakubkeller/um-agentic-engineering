@@ -102,7 +102,7 @@ your PATH. There is no behavior difference.)
                            intake through an approved plan, implementation,
                            acceptance verification, and a PR, via the
                            pbi-delivery skill. Safe to say again any time
-                           ("work on PBI 12345") -- it picks up wherever it
+                           ("work on PBI 12345"); it picks up wherever it
                            left off, re-checking real Git state first.
                            Reuses 'plan' for intake/context/planning;
                            records (never fakes) a stage whose own
@@ -752,7 +752,7 @@ agentic-eng deliver: end-to-end PBI-to-PR delivery workflow (pbi-delivery skill)
   agentic-eng deliver status      <id-or-url> [--repo <path>] [--consumer-repo <path>] [--raw]
   agentic-eng deliver list        [--repo <path>]
 
-Lower-level primitives 'work'/'advance' are built from -- recovery and
+Lower-level primitives 'work'/'advance' are built from, for recovery and
 inspection, not day-to-day use:
   agentic-eng deliver begin       <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>] [--max-retries <n>]
   agentic-eng deliver resume      <id-or-url> [--repo <path>] [--consumer-repo <path>]

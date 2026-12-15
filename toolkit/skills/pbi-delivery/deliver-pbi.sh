@@ -5,28 +5,34 @@
 # Usage:
 #   deliver-pbi.sh work    <id-or-url> --repo <path> [--consumer-repo <path>]
 #                          [--org <url>] [--rubric <path>] [--max-retries <n>]
-#                          [--solution-plan-script <path>]
+#                          [--solution-plan-script <path>] [--commit]
 #                                                  The one command an engineer
 #                                                  (or the agent, on their
 #                                                  behalf) ever needs: creates
 #                                                  the delivery record the
 #                                                  first time, or re-checks it
 #                                                  against real Git state every
-#                                                  time after -- same as
+#                                                  time after, same as
 #                                                  begin-then-resume, with no
 #                                                  need to track or choose
-#                                                  between the two. See
+#                                                  between the two. By default,
+#                                                  the agent implements but
+#                                                  never runs `git commit` on
+#                                                  the engineer's behalf;
+#                                                  pass --commit once to allow
+#                                                  it, recorded on the delivery
+#                                                  record from then on. See
 #                                                  SKILL.md for how the agent
 #                                                  loops this with `advance`
 #                                                  to actually carry the work
 #                                                  through, unattended.
 #
-# The rest below are the primitives `work` is built from -- used directly
+# The rest below are the primitives `work` is built from, used directly
 # only for recovery/inspection (or by `work` itself), never something an
 # engineer needs to choose between day to day.
 #   deliver-pbi.sh begin   <id-or-url> --repo <path> [--consumer-repo <path>]
 #                          [--org <url>] [--rubric <path>] [--max-retries <n>]
-#                          [--solution-plan-script <path>]
+#                          [--solution-plan-script <path>] [--commit]
 #                                                  Load or create the delivery
 #                                                  record; refresh intake/
 #                                                  context/planning stage
@@ -40,14 +46,19 @@
 #                                                  once: feature/<id>-<slug>,
 #                                                  or fix/<id>-<slug> for a
 #                                                  Bug, from the item's own
-#                                                  type and title -- never
-#                                                  recomputed later. Reports
-#                                                  the stage table, the branch
-#                                                  name, and which stage to do
-#                                                  next. Never re-checks real
-#                                                  Git state against an
-#                                                  already-complete
-#                                                  implementation -- use `work`
+#                                                  type and title, never
+#                                                  recomputed later. Records
+#                                                  `auto_commit` (`no` by
+#                                                  default, `yes` once --commit
+#                                                  is ever passed; never
+#                                                  reverts back to `no` by
+#                                                  omission). Reports the
+#                                                  stage table, the branch
+#                                                  name, auto_commit, and which
+#                                                  stage to do next. Never
+#                                                  re-checks real Git state
+#                                                  against an already-complete
+#                                                  implementation; use `work`
 #                                                  or `resume` for that.
 #   deliver-pbi.sh status  <id-or-url> --repo <path> [--consumer-repo <path>] [--raw]
 #                                                  Print the stored record as-is,
@@ -72,18 +83,33 @@
 #                                                  repository's current branch
 #                                                  does not match this
 #                                                  delivery's own
-#                                                  `branch_name`, without
-#                                                  --force, so work never
-#                                                  lands somewhere other than
-#                                                  its own delivery's branch;
-#                                                  otherwise captures the real
-#                                                  repo HEAD/branch/dirty
-#                                                  state as evidence. acceptance-
+#                                                  `branch_name`, or while the
+#                                                  repository is still dirty
+#                                                  (uncommitted changes),
+#                                                  without --force either way,
+#                                                  so evidence is only ever a
+#                                                  real commit, never dirty
+#                                                  state that could be lost or
+#                                                  changed later without
+#                                                  detection; otherwise
+#                                                  captures the real repo
+#                                                  HEAD/branch/dirty state as
+#                                                  evidence. acceptance-
 #                                                  verification: --criterion
 #                                                  updates one AC at a time;
 #                                                  stage only reaches `complete`
 #                                                  once every known criterion is
 #                                                  `verified`. pr-creation:
+#                                                  needs --evidence-file <path>
+#                                                  holding the PR's own real
+#                                                  title/description text, and
+#                                                  refuses `success` without
+#                                                  --force unless that text
+#                                                  actually references this
+#                                                  delivery's own work item (by
+#                                                  id or URL), so a PR can
+#                                                  never be recorded as linked
+#                                                  when it was not; also
 #                                                  refuses a second `success`
 #                                                  (a second real PR URL)
 #                                                  without --force, so a retry
@@ -118,7 +144,7 @@
 #   deliver-pbi.sh --help
 #
 # This script never calls `az`, an indexer, or an ADO write verb, and never
-# writes code or opens a PR itself -- PBI 298339 requires no second intake,
+# writes code or opens a PR itself. PBI 298339 requires no second intake,
 # planning, code-execution, test, or PR engine. intake/context/planning are
 # never re-derived from work-intake.sh/repo-context.sh here: this script only
 # ever shells out to the existing solution-plan.sh (`show`, `gather`), which
@@ -126,7 +152,7 @@
 # the live item and repo head. implementation/acceptance-verification/
 # pr-creation have no script to call at all right now (acceptance-criteria
 # verification and traceable ADO PR creation are future capabilities owned by
-# other Features, per PBI 298339's own dependencies) -- the agent performs or
+# other Features, per PBI 298339's own dependencies); the agent performs or
 # attempts them directly and reports the outcome through `advance`, which is
 # how a stage can legitimately end up `unavailable` instead of a faked
 # success. The only thing this script ever writes is its own local delivery
@@ -165,7 +191,7 @@ show_help() {
 Usage:
   deliver-pbi.sh work    <id-or-url> --repo <path> [--consumer-repo <path>]
                          [--org <url>] [--rubric <path>] [--max-retries <n>]
-                         [--solution-plan-script <path>]
+                         [--solution-plan-script <path>] [--commit]
                                                  The one command to use: begin
                                                  or resume, auto-detected.
   deliver-pbi.sh advance <id-or-url> --repo <path> [--consumer-repo <path>]
@@ -183,7 +209,7 @@ Lower-level primitives work/advance are built from (recovery/inspection,
 not day-to-day use):
   deliver-pbi.sh begin   <id-or-url> --repo <path> [--consumer-repo <path>]
                          [--org <url>] [--rubric <path>] [--max-retries <n>]
-                         [--solution-plan-script <path>]
+                         [--solution-plan-script <path>] [--commit]
   deliver-pbi.sh resume  <id-or-url> --repo <path> [--consumer-repo <path>]
   deliver-pbi.sh reset-stage <id-or-url> --repo <path> [--consumer-repo <path>] --stage <name>
 
@@ -192,10 +218,21 @@ acceptance-verification, pr-creation. intake/context/planning are derived
 from solution-plan.sh (never re-fetched directly); the other three are
 reported by the agent through `advance`.
 
-Branch naming: `work`/`begin` compute this delivery's one branch name once
--- feature/<id>-<slug>, or fix/<id>-<slug> for a Bug -- printed as
+Branch naming: `work`/`begin` compute this delivery's one branch name once,
+feature/<id>-<slug>, or fix/<id>-<slug> for a Bug, printed as
 `delivery:branch_name`. `advance --stage implementation --outcome success`
-refuses to record success from any other branch, without --force.
+refuses to record success from any other branch, or while the repository
+is dirty, without --force.
+
+Committing: `auto_commit` defaults to `no`; the agent implements but
+never runs `git commit` on the engineer's behalf unless `--commit` is
+passed to `work`/`begin` (once; it then stays `yes` for this delivery).
+Printed as `delivery:auto_commit`.
+
+PR linking: `advance --stage pr-creation --outcome success` needs
+--evidence-file <path> holding the PR's own real title/description text,
+and refuses without --force unless that text actually references this
+delivery's own work item, by id or URL.
 EOF
 }
 
@@ -259,7 +296,7 @@ delivery_key_for() {
 # offline copies of solution-plan.sh's own helpers of the same name, kept in
 # sync by convention rather than sourced, so this script never needs to
 # shell out to anything just to compute its own storage key. This is not
-# "duplicate ADO retrieval or indexing" -- no network or indexer call is
+# "duplicate ADO retrieval or indexing": no network or indexer call is
 # made by any of the three.
 PARSED_ID=""
 PARSED_ORG=""
@@ -353,7 +390,7 @@ git_is_dirty() {
 }
 # git_contains_commit <repo> <sha>: true if <sha> is still an ancestor of
 # the repo's current HEAD (survived a fast-forward, a merge, more commits
-# on top -- anything short of history rewrite or branch switch).
+# on top, anything short of history rewrite or branch switch).
 git_contains_commit() {
   local repo="$1" sha="$2"
   [ -n "$sha" ] || return 1
@@ -368,13 +405,13 @@ git_contains_commit() {
 # ---------------------------------------------------------------------------
 REF="" REPO="" CONSUMER_REPO="" ORG_FLAG="" RUBRIC_FLAG="" MAX_RETRIES=""
 SP_SCRIPT_FLAG="" RAW=0 STAGE="" OUTCOME="" REASON_TEXT="" EVIDENCE_FILE=""
-PR_URL="" FORCE=0
+PR_URL="" FORCE=0 COMMIT=0
 CRITERIA_UPDATES=()
 
 parse_common_args() {
   REF="" REPO="" CONSUMER_REPO="" ORG_FLAG="" RUBRIC_FLAG="" MAX_RETRIES=""
   SP_SCRIPT_FLAG="" RAW=0 STAGE="" OUTCOME="" REASON_TEXT="" EVIDENCE_FILE=""
-  PR_URL="" FORCE=0
+  PR_URL="" FORCE=0 COMMIT=0
   CRITERIA_UPDATES=()
   if [ "$#" -lt 1 ]; then fail "Missing <id-or-url>. See --help."; fi
   REF="$1"; shift
@@ -394,6 +431,7 @@ parse_common_args() {
       --criterion) CRITERIA_UPDATES+=("$2"); shift 2 ;;
       --pr-url) PR_URL="$2"; shift 2 ;;
       --force) FORCE=1; shift ;;
+      --commit) COMMIT=1; shift ;;
       *) fail "Unknown argument: $1" ;;
     esac
   done
@@ -461,6 +499,10 @@ print_branch_name() {
   [ -n "$bn" ] && printf 'delivery:branch_name=%s\n' "$bn"
 }
 
+print_auto_commit() {
+  printf 'delivery:auto_commit=%s\n' "$(read_field "$DIR/delivery.txt" auto_commit 2>/dev/null || printf 'no')"
+}
+
 print_criteria() {
   local n status
   while IFS= read -r n; do
@@ -496,7 +538,7 @@ overall_readiness() {
 # ("a", "an", "the") dropped as whole tokens only, never as part of
 # another word; trimmed; capped at 60 chars. A cut past the cap always
 # lands on a whole word (the last '-' at or before character 60), never
-# mid-word -- a hard character cut would otherwise mangle whatever word
+# mid-word; a hard character cut would otherwise mangle whatever word
 # straddled position 60 (e.g. truncate "...pbi-to-pr..." into the
 # meaningless "...pbi-to-p"). The result is a short, readable,
 # git-ref-safe stand-in for the work item's own title, not a character
@@ -519,10 +561,10 @@ slugify() {
 }
 
 # branch_name_for <work_item_type> <id> <title>: this skill's one branch
-# naming convention -- feature/<id>-<slug> for everything except a Bug,
+# naming convention: feature/<id>-<slug> for everything except a Bug,
 # which gets fix/<id>-<slug>, so the branch name alone already says what
 # kind of change it carries. Called once per delivery, from the title/type
-# as first captured (see derive_intake_context_planning) -- never
+# as first captured (see derive_intake_context_planning); never
 # recomputed later just because the upstream title changed; that is
 # ordinary requirement drift, handled separately against planning.
 branch_name_for() {
@@ -587,7 +629,7 @@ derive_intake_context_planning() {
   write_field "$DIR/delivery.txt" work_item_type "$(printf '%s\n' "$show_out" | sed -n 's/^plan:work_item_type=//p' | head -n1)"
 
   # branch_name: this delivery's one branch, computed once from the type/
-  # title as first captured above -- never overwritten by a later call,
+  # title as first captured above. Never overwritten by a later call,
   # even if the upstream title changes (see the drift handling below).
   if [ -z "$(read_field "$DIR/delivery.txt" branch_name 2>/dev/null || true)" ]; then
     write_field "$DIR/delivery.txt" branch_name "$(branch_name_for \
@@ -604,10 +646,10 @@ derive_intake_context_planning() {
   case "$approval" in
     approved)
       # Before implementation starts, require the plan fully executable
-      # (solution-plan.sh's combined signal, repo head included -- any
+      # (solution-plan.sh's combined signal, repo head included; any
       # repo change before work has begun is unexpected drift). Once
       # implementation is under way, a moved repo head is this delivery's
-      # own expected commits, not drift -- only a changed requirement
+      # own expected commits, not drift; only a changed requirement
       # text or item state still means the approved plan no longer
       # matches reality.
       implementation_started="$(stage_status implementation)"
@@ -635,7 +677,7 @@ derive_intake_context_planning() {
       ;;
   esac
 
-  # Acceptance-criteria text, captured once (never overwritten -- an
+  # Acceptance-criteria text, captured once (never overwritten: an
   # in-flight acceptance-verification stage must not have its criteria
   # silently renumbered or re-worded out from under recorded evidence).
   if [ -z "$(criterion_numbers "$DIR/delivery.txt")" ]; then
@@ -672,11 +714,15 @@ ensure_record_exists() {
     [ -n "$CONSUMER_ROOT" ] && write_field "$DIR/delivery.txt" consumer_repo_root "$CONSUMER_ROOT"
     write_field "$DIR/delivery.txt" created_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     write_field "$DIR/delivery.txt" max_retries "${MAX_RETRIES:-$DEFAULT_MAX_RETRIES}"
+    write_field "$DIR/delivery.txt" auto_commit "no"
     local s
     for s in "${STAGES[@]}"; do set_stage "$s" pending; done
-  elif [ -n "$MAX_RETRIES" ]; then
-    write_field "$DIR/delivery.txt" max_retries "$MAX_RETRIES"
   fi
+  [ -n "$MAX_RETRIES" ] && write_field "$DIR/delivery.txt" max_retries "$MAX_RETRIES"
+  # auto_commit only ever ratchets no -> yes, on an explicit --commit; it
+  # never reverts to no just because a later call omits the flag, so the
+  # engineer's one-time opt-in is remembered for the rest of this delivery.
+  [ "$COMMIT" -eq 1 ] && write_field "$DIR/delivery.txt" auto_commit "yes"
   write_field "$DIR/delivery.txt" updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
@@ -689,6 +735,7 @@ cmd_begin() {
   printf 'delivery:readiness=%s\n' "$(overall_readiness)"
   printf 'delivery:next_stage=%s\n' "$(next_stage)"
   print_branch_name
+  print_auto_commit
   print_stage_table
   print_criteria
 }
@@ -711,6 +758,7 @@ cmd_status() {
   printf 'delivery:readiness=%s\n' "$(overall_readiness)"
   printf 'delivery:next_stage=%s\n' "$(next_stage)"
   print_branch_name
+  print_auto_commit
   local pr_url
   pr_url="$(read_field "$DIR/delivery.txt" pr_url 2>/dev/null || true)"
   [ -n "$pr_url" ] && printf 'delivery:pr_url=%s\n' "$pr_url"
@@ -780,6 +828,9 @@ cmd_advance() {
       sha="$(git_head_sha "$REPO_ROOT")"
       [ -n "$sha" ] || fail "Could not read HEAD at --repo $REPO_ROOT."
       dirty="$(git_is_dirty "$REPO_ROOT")"
+      if [ "$dirty" = "true" ] && [ "$FORCE" -ne 1 ]; then
+        fail "The repository has uncommitted changes; implementation success is only recorded against a real commit, never dirty state that could be lost or changed later without detection. Commit the change first (see delivery:auto_commit; it is 'no' by default, so this flow never commits on the engineer's behalf unless --commit was explicitly passed), then retry, or pass --force to deliberately record success anyway."
+      fi
       branch="$(git_current_branch "$REPO_ROOT")"
       expected_branch="$(read_field "$DIR/delivery.txt" branch_name 2>/dev/null || true)"
       if [ -n "$expected_branch" ] && [ "$branch" != "$expected_branch" ] && [ "$FORCE" -ne 1 ]; then
@@ -828,6 +879,24 @@ cmd_advance() {
       if [ "$(stage_status acceptance-verification)" != "complete" ] && [ "$FORCE" -ne 1 ]; then
         fail "acceptance-verification is not complete yet; pr-creation would be an unqualified success report. Pass --force only to deliberately override."
       fi
+      if [ "$FORCE" -ne 1 ]; then
+        [ -n "$EVIDENCE_FILE" ] && [ -f "$EVIDENCE_FILE" ] || fail "pr-creation success needs --evidence-file <path> holding the PR's own real title/description text, so this can verify it actually links the originating work item. Pass --force only to deliberately skip this check."
+      fi
+      if [ -n "$EVIDENCE_FILE" ] && [ -f "$EVIDENCE_FILE" ]; then
+        local body wid wurl linked
+        body="$(cat "$EVIDENCE_FILE")"
+        wid="$(read_field "$DIR/delivery.txt" work_item_id 2>/dev/null || true)"
+        wurl="$(read_field "$DIR/delivery.txt" work_item_url 2>/dev/null || true)"
+        linked=0
+        [ -n "$wurl" ] && printf '%s' "$body" | grep -qF "$wurl" && linked=1
+        if [ "$linked" -eq 0 ] && [ -n "$wid" ] && printf '%s' "$body" | grep -qE "(^|[^0-9])${wid}([^0-9]|\$)"; then
+          linked=1
+        fi
+        if [ "$linked" -ne 1 ] && [ "$FORCE" -ne 1 ]; then
+          fail "The PR body in --evidence-file does not reference this delivery's own work item (id $wid${wurl:+, url $wurl}); link the originating work item in the PR before recording pr-creation success, or pass --force to deliberately override."
+        fi
+        write_field "$DIR/delivery.txt" "stage:pr-creation:evidence" "$(tr '\n' ' ' < "$EVIDENCE_FILE")"
+      fi
       write_field "$DIR/delivery.txt" pr_url "$PR_URL"
       set_stage pr-creation complete
       ;;
@@ -869,11 +938,12 @@ cmd_resume() {
   printf 'delivery:readiness=%s\n' "$(overall_readiness)"
   printf 'delivery:next_stage=%s\n' "$(next_stage)"
   print_branch_name
+  print_auto_commit
   print_stage_table
   print_criteria
 }
 
-# cmd_work: the one engineer-facing entry point -- "work on PBI <id>".
+# cmd_work: the one engineer-facing entry point, "work on PBI <id>".
 # Auto-detects begin vs. resume (creates the record if this is the first
 # time, re-checks real Git state against it if not) so the agent never
 # has to track or choose between the two itself. Still machine-readable
@@ -905,6 +975,7 @@ cmd_work() {
   printf 'delivery:readiness=%s\n' "$(overall_readiness)"
   printf 'delivery:next_stage=%s\n' "$(next_stage)"
   print_branch_name
+  print_auto_commit
   print_stage_table
   print_criteria
 }

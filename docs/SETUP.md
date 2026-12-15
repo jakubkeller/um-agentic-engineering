@@ -190,7 +190,7 @@ release branch has a different commit and isn't detected. `--raw` prints
 
 Work on one ready work item, from intake through an approved plan,
 implementation, acceptance verification, and a PR. One command, safe to
-say again any time ("work on PBI 12345") -- it picks up wherever it left
+say again any time ("work on PBI 12345"); it picks up wherever it left
 off:
 
 ```sh
@@ -408,8 +408,16 @@ before it's approved, and after an approved plan has drifted; `list
 --repo` filtering to the matching delivery record; `work` behaving exactly
 like `begin` the first time and exactly like `resume` (including the
 staleness cascade) every time after, so there is nothing for an engineer
-to track or choose between; and a static check that the script never
-invokes `az`/`ctags` or `work-intake.sh`/`repo-context.sh` directly.
+to track or choose between; a static check that the script never
+invokes `az`/`ctags` or `work-intake.sh`/`repo-context.sh` directly;
+`implementation` refusing `success` while the repository is dirty
+(uncommitted changes), without `--force`, and succeeding once the change
+is actually committed; `auto_commit` defaulting to `no` and only
+becoming `yes`, for the rest of that delivery, once `--commit` is passed
+to `work`/`begin`; and `pr-creation` refusing `success` without
+`--evidence-file`, refusing it again when that file's text does not
+actually reference the originating work item, and succeeding once it
+does.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:

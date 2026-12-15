@@ -9,7 +9,7 @@
 # in for Azure DevOps and the one real indexer dependency, the same
 # technique scripts/solution-planning-smoke-test.sh already uses. A mock
 # of solution-plan.sh itself would only validate deliver-pbi.sh's glue
-# against a fake of a fake -- exactly the duplication PBI 298339 requires
+# against a fake of a fake, exactly the duplication PBI 298339 requires
 # this skill to avoid.
 #
 # Usage: ./scripts/pbi-delivery-smoke-test.sh
@@ -134,7 +134,7 @@ FAKECTAGS
 
 # mk_pbi_fixture <id> <title> <state> <description> <acceptance-criteria>
 #                [<type>]
-# acceptance-criteria is one line per criterion -- deliver-pbi.sh tracks
+# acceptance-criteria is one line per criterion; deliver-pbi.sh tracks
 # one criterion per non-blank line of that field, same as solution-plan.sh
 # gather prints it. <type> defaults to "Product Backlog Item"; pass "Bug"
 # to exercise deliver-pbi.sh's fix/ branch-prefix convention.
@@ -149,13 +149,13 @@ mk_pbi_fixture() {
 
 # run_sp <home-dir> <args...>: the real solution-plan.sh, used to get a
 # fixture item to approved/executable before deliver-pbi.sh scenarios
-# begin -- never deliver-pbi.sh's job to re-derive this itself.
+# begin; never deliver-pbi.sh's job to re-derive this itself.
 run_sp() {
   local home="$1"; shift
   AGENTIC_TOOLKIT_HOME="$home" bash "$SOLUTION_PLAN" "$@" >/dev/null 2>&1
 }
 
-# run <home-dir> <args...> -- always returns 0, sets $RUN_OUT/$RUN_EXIT.
+# run <home-dir> <args...>: always returns 0, sets $RUN_OUT/$RUN_EXIT.
 run() {
   local home="$1"
   shift
@@ -288,19 +288,21 @@ fi
 #############################################################################
 echo "--- scenario 5: pr-creation records success, then refuses a different PR url without --force, and accepts it with --force ---"
 #############################################################################
-run "$HOME1" advance 9101 --repo "$REPO1" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/1"
+PR_EVIDENCE_9101="$(new_tmp_dir)/pr-body.md"
+printf '## Description\nImplements the change.\n\n## Related Tickets & Documents\nPBI Link: fixes work item 9101\n' > "$PR_EVIDENCE_9101"
+run "$HOME1" advance 9101 --repo "$REPO1" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/1" --evidence-file "$PR_EVIDENCE_9101"
 if [ "$(stage_field pr-creation)" = "complete" ] && [ "$(field delivery:readiness)" = "delivered" ]; then
   ok "scenario 5a: pr-creation success reaches complete and overall readiness=delivered"
 else
   bad "scenario 5a: expected complete/delivered: $RUN_OUT"
 fi
-run "$HOME1" advance 9101 --repo "$REPO1" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/2"
+run "$HOME1" advance 9101 --repo "$REPO1" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/2" --evidence-file "$PR_EVIDENCE_9101"
 if [ "$RUN_EXIT" -ne 0 ] && printf '%s\n' "$RUN_OUT" | grep -qi "already recorded"; then
   ok "scenario 5b: a second, different PR url is refused without --force"
 else
   bad "scenario 5b: duplicate PR was not refused: exit=$RUN_EXIT out=$RUN_OUT"
 fi
-run "$HOME1" advance 9101 --repo "$REPO1" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/2" --force
+run "$HOME1" advance 9101 --repo "$REPO1" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/2" --evidence-file "$PR_EVIDENCE_9101" --force
 if [ "$RUN_EXIT" -eq 0 ]; then
   ok "scenario 5c: --force allows a deliberate second PR url"
 else
@@ -449,7 +451,7 @@ else
 fi
 
 #############################################################################
-echo "--- scenario 15: 'work' is the single auto-detecting entry point -- same behavior as begin then resume, with no need to choose between them ---"
+echo "--- scenario 15: 'work' is the single auto-detecting entry point, same behavior as begin then resume, with no need to choose between them ---"
 #############################################################################
 HOME5="$(new_tmp_dir)"
 REPO5="$(new_tmp_dir)/repo5"
@@ -458,7 +460,7 @@ echo hello > "$REPO5/file.txt"
 ( cd "$REPO5" && git add -A && git_q commit -m "initial" )
 approve_plan "$HOME5" 9107 "$REPO5" "Users need X." "One criterion."
 
-# First call: no record exists yet -- same as begin.
+# First call: no record exists yet, same as begin.
 run "$HOME5" work 9107 --repo "$REPO5" --org "$ORG"
 BRANCH_9107="$(field delivery:branch_name)"
 if [ "$(stage_field intake)" = "complete" ] && [ "$(stage_field planning)" = "complete" ] && [ "$(field delivery:next_stage)" = "implementation" ]; then
@@ -473,7 +475,7 @@ echo change1 >> "$REPO5/file.txt"
 run "$HOME5" advance 9107 --repo "$REPO5" --org "$ORG" --stage implementation --outcome success
 ( cd "$REPO5" && git reset -q --hard HEAD~1 )
 
-# Second call: a record exists AND the real repo has moved since -- same as resume (cascades stale).
+# Second call: a record exists AND the real repo has moved since, same as resume (cascades stale).
 run "$HOME5" work 9107 --repo "$REPO5" --org "$ORG"
 if [ "$(field delivery:readiness)" = "stale" ] && [ "$(stage_field implementation)" = "stale" ] && [ "$(field delivery:next_stage)" = "implementation" ]; then
   ok "scenario 15b: 'work' on an existing record re-checks real Git state, same as resume"
@@ -482,7 +484,7 @@ else
 fi
 
 #############################################################################
-echo "--- scenario 16: static check -- deliver-pbi.sh never calls az/ctags or work-intake.sh/repo-context.sh directly ---"
+echo "--- scenario 16: static check, deliver-pbi.sh never calls az/ctags or work-intake.sh/repo-context.sh directly ---"
 #############################################################################
 if grep -q 'az boards' "$DELIVER" || grep -q 'az extension' "$DELIVER" || grep -qi 'ctags' "$DELIVER"; then
   bad "scenario 16a: deliver-pbi.sh contains a literal az/ctags invocation"
@@ -534,6 +536,98 @@ if [ "$RUN_EXIT" -eq 0 ] && [ "$(stage_field implementation)" = "complete" ]; th
   ok "scenario 18b: --force allows a deliberate override from the wrong branch"
 else
   bad "scenario 18b: --force should have allowed the override: exit=$RUN_EXIT out=$RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 19: advance implementation success refuses while the repository is dirty, without --force; succeeds once committed ---"
+#############################################################################
+HOME7="$(new_tmp_dir)"
+REPO7="$(new_tmp_dir)/repo7"
+init_fixture_repo "$REPO7"
+echo hello > "$REPO7/file.txt"
+( cd "$REPO7" && git add -A && git_q commit -m "initial" )
+approve_plan "$HOME7" 9110 "$REPO7" "Users need X." "One criterion."
+run "$HOME7" begin 9110 --repo "$REPO7" --org "$ORG"
+BRANCH_9110="$(field delivery:branch_name)"
+( cd "$REPO7" && git_q checkout -b "$BRANCH_9110" )
+echo change1 >> "$REPO7/file.txt"
+
+run "$HOME7" advance 9110 --repo "$REPO7" --org "$ORG" --stage implementation --outcome success
+if [ "$RUN_EXIT" -ne 0 ] && printf '%s\n' "$RUN_OUT" | grep -qi "uncommitted changes"; then
+  ok "scenario 19a: implementation refuses success while the repository is dirty, without --force"
+else
+  bad "scenario 19a: expected a dirty-repository refusal: exit=$RUN_EXIT out=$RUN_OUT"
+fi
+( cd "$REPO7" && git add -A && git_q commit -m "implement 9110" )
+run "$HOME7" advance 9110 --repo "$REPO7" --org "$ORG" --stage implementation --outcome success
+if [ "$RUN_EXIT" -eq 0 ] && [ "$(stage_field implementation)" = "complete" ]; then
+  ok "scenario 19b: success recorded once the change is actually committed"
+else
+  bad "scenario 19b: expected success after committing: exit=$RUN_EXIT out=$RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 20: auto_commit defaults to no, and --commit ratchets it to yes for the rest of this delivery ---"
+#############################################################################
+run "$HOME7" status 9110 --repo "$REPO7" --org "$ORG"
+if [ "$(field delivery:auto_commit)" = "no" ]; then
+  ok "scenario 20a: auto_commit defaults to no"
+else
+  bad "scenario 20a: expected auto_commit=no by default: $RUN_OUT"
+fi
+run "$HOME7" work 9110 --repo "$REPO7" --org "$ORG" --commit
+if [ "$(field delivery:auto_commit)" = "yes" ]; then
+  ok "scenario 20b: --commit sets auto_commit to yes"
+else
+  bad "scenario 20b: expected auto_commit=yes after --commit: $RUN_OUT"
+fi
+run "$HOME7" status 9110 --repo "$REPO7" --org "$ORG"
+if [ "$(field delivery:auto_commit)" = "yes" ]; then
+  ok "scenario 20c: auto_commit stays yes on a later call that omits --commit"
+else
+  bad "scenario 20c: expected auto_commit to stay yes without repeating --commit: $RUN_OUT"
+fi
+
+#############################################################################
+echo "--- scenario 21: pr-creation needs --evidence-file, and refuses unless it actually references the originating work item ---"
+#############################################################################
+HOME8="$(new_tmp_dir)"
+REPO8="$(new_tmp_dir)/repo8"
+init_fixture_repo "$REPO8"
+echo hello > "$REPO8/file.txt"
+( cd "$REPO8" && git add -A && git_q commit -m "initial" )
+approve_plan "$HOME8" 9111 "$REPO8" "Users need X." "One criterion."
+run "$HOME8" begin 9111 --repo "$REPO8" --org "$ORG"
+BRANCH_9111="$(field delivery:branch_name)"
+( cd "$REPO8" && git_q checkout -b "$BRANCH_9111" )
+echo change1 >> "$REPO8/file.txt"
+( cd "$REPO8" && git add -A && git_q commit -m "implement 9111" )
+run "$HOME8" advance 9111 --repo "$REPO8" --org "$ORG" --stage implementation --outcome success
+run "$HOME8" advance 9111 --repo "$REPO8" --org "$ORG" --stage acceptance-verification --outcome success --criterion "1=verified"
+
+run "$HOME8" advance 9111 --repo "$REPO8" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/9111"
+if [ "$RUN_EXIT" -ne 0 ] && printf '%s\n' "$RUN_OUT" | grep -qi "needs --evidence-file"; then
+  ok "scenario 21a: pr-creation refuses without --evidence-file"
+else
+  bad "scenario 21a: expected a missing-evidence-file refusal: exit=$RUN_EXIT out=$RUN_OUT"
+fi
+
+UNLINKED_EVIDENCE="$(new_tmp_dir)/pr-body-unlinked.md"
+printf '## Description\nSome unrelated change.\n' > "$UNLINKED_EVIDENCE"
+run "$HOME8" advance 9111 --repo "$REPO8" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/9111" --evidence-file "$UNLINKED_EVIDENCE"
+if [ "$RUN_EXIT" -ne 0 ] && printf '%s\n' "$RUN_OUT" | grep -qi "does not reference"; then
+  ok "scenario 21b: pr-creation refuses when the evidence doesn't reference the work item"
+else
+  bad "scenario 21b: expected a not-linked refusal: exit=$RUN_EXIT out=$RUN_OUT"
+fi
+
+LINKED_EVIDENCE="$(new_tmp_dir)/pr-body-linked.md"
+printf '## Description\nImplements 9111.\n' > "$LINKED_EVIDENCE"
+run "$HOME8" advance 9111 --repo "$REPO8" --org "$ORG" --stage pr-creation --outcome success --pr-url "https://example.test/pr/9111" --evidence-file "$LINKED_EVIDENCE"
+if [ "$RUN_EXIT" -eq 0 ] && [ "$(stage_field pr-creation)" = "complete" ]; then
+  ok "scenario 21c: pr-creation succeeds once the evidence actually references the work item"
+else
+  bad "scenario 21c: expected success once linked: exit=$RUN_EXIT out=$RUN_OUT"
 fi
 
 #############################################################################
