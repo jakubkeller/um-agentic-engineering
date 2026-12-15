@@ -188,6 +188,44 @@ builds after the PR completes. A change cherry-picked straight onto a
 release branch has a different commit and isn't detected. `--raw` prints
 `key:value` lines for scripts.
 
+Work on one ready work item, from intake through an approved plan,
+implementation, acceptance verification, and a PR. One command, safe to
+say again any time ("work on PBI 12345"); it picks up wherever it left
+off:
+
+```sh
+agentic-eng work <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>] [--max-retries <n>]
+```
+
+Stages, fixed order: `intake`, `context`, `planning`, `implementation`,
+`acceptance-verification`, `pr-creation`. The first three are derived from
+`solution-planning`'s own plan record (via `agentic-eng plan`, never a
+second call to `work-intake`/`repository-context`); the other three have no
+engine of their own, acceptance verification and PR creation are future
+capabilities owned by other Features, so the agent performs or attempts
+each directly and reports the real outcome, including `unavailable` for a
+capability not installed yet, rather than a faked success. `--max-retries`
+(default 3) bounds retries per stage; a stage that exhausts it becomes
+`blocked` until a deliberate reset. Every call after the first re-checks
+the repository's actual Git history against the commit recorded for
+`implementation` before trusting it as still done, so saying "work on it"
+again after an interruption never repeats finished work or opens a
+duplicate PR. The engineer never drives individual stages by hand; the
+agent loops through them on its own, stopping only for the plan-approval
+gate or a genuine blocker.
+
+The lower-level primitives `work` is built from exist for recovery and
+inspection, not day-to-day use:
+
+```sh
+agentic-eng deliver begin       <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>] [--max-retries <n>]
+agentic-eng deliver status      <id-or-url> [--repo <path>] [--consumer-repo <path>] [--raw]
+agentic-eng deliver advance     <id-or-url> [--repo <path>] [--consumer-repo <path>] --stage <name> --outcome <success|failure|unavailable> [--reason <text>] [--evidence-file <path>] [--criterion "<n>=<verified|failed|unavailable>"]... [--pr-url <url>] [--force]
+agentic-eng deliver resume      <id-or-url> [--repo <path>] [--consumer-repo <path>]
+agentic-eng deliver reset-stage <id-or-url> [--repo <path>] [--consumer-repo <path>] --stage <name>
+agentic-eng deliver list        [--repo <path>]
+```
+
 Recovery commands, not part of normal use:
 
 ```sh
@@ -212,6 +250,7 @@ your real `~/.kiro`:
 ./scripts/work-intake-smoke-test.sh
 ./scripts/solution-planning-smoke-test.sh
 ./scripts/work-status-smoke-test.sh
+./scripts/pbi-delivery-smoke-test.sh
 ```
 
 The first confirms: install, idempotent re-install, version reporting (both
@@ -331,6 +370,54 @@ a missing `az login` (readable message and non-zero exit, versus
 `az` call across all scenarios was a read; and `agentic-eng whereis`
 failing clearly before the skill is installed, printing help without it,
 and running the installed skill.
+
+The sixth exercises `pbi-delivery`'s `deliver-pbi.sh` against the real
+`solution-plan.sh` (and, through it, the real `work-intake.sh`/
+`repo-context.sh`), using the same fake `az`/Universal Ctags fixtures, no
+mock of `deliver-pbi.sh`'s own single subprocess call: `begin` deriving
+intake/context/planning as complete from an approved, executable plan and
+capturing the item's real Acceptance Criteria as individually tracked
+criteria, exactly once; computing this delivery's one branch name, once,
+from the item's own type and title (`feature/<id>-<slug>`, or
+`bugfix/<id>-<slug>` for a Bug, punctuation stripped from the slug);
+`implementation` refusing to record `success` before planning (engineer
+approval) is complete, without `--force`, so code changes can never be
+recorded as begun ahead of approval; `advance --stage implementation
+--outcome success` recording the repository's actual HEAD and current
+branch rather than trusting a claimed outcome, and refusing to record
+success at all when the repository's current branch does not match that
+computed branch name, without `--force`, so work can never be recorded as
+landed somewhere other than its own delivery's branch;
+`pr-creation` refusing to run ahead of a complete
+acceptance-verification stage without `--force`; acceptance-verification
+only reaching `complete` once every criterion is `verified`, and a single
+`failed` criterion returning it to `pending` rather than reporting an
+unqualified success; a second, different `--pr-url` refused without
+`--force` and accepted with it; `resume` with nothing changed trusting
+every already-`complete` stage; `resume` after a simulated interruption
+(the recorded implementation commit reset away) cascading `implementation`,
+`acceptance-verification`, and `pr-creation` to `stale` and pointing back
+to `implementation`, never silently reusing or repeating the lost work; a
+stage that exhausts `--max-retries` becoming `blocked` and refusing a
+further `advance` until a deliberate `reset-stage`; an `unavailable`
+outcome recorded honestly (never as a faked success) and surfaced in
+overall readiness; a missing `solution-plan.sh` reported as `unavailable`
+for intake/context/planning rather than a crash or a guessed pass; the
+pending/in-progress/stale states for planning before any plan is recorded,
+before it's approved, and after an approved plan has drifted; `list
+--repo` filtering to the matching delivery record; `work` behaving exactly
+like `begin` the first time and exactly like `resume` (including the
+staleness cascade) every time after, so there is nothing for an engineer
+to track or choose between; a static check that the script never
+invokes `az`/`ctags` or `work-intake.sh`/`repo-context.sh` directly;
+`implementation` refusing `success` while the repository is dirty
+(uncommitted changes), without `--force`, and succeeding once the change
+is actually committed; `auto_commit` defaulting to `no` and only
+becoming `yes`, for the rest of that delivery, once `--commit` is passed
+to `work`/`begin`; and `pr-creation` refusing `success` without
+`--evidence-file`, refusing it again when that file's text does not
+actually reference the originating work item, and succeeding once it
+does.
 
 Several things once listed here as unverified are now confirmed directly,
 against the real thing, not a fixture or a simulation:

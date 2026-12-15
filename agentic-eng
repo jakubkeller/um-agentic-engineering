@@ -97,6 +97,20 @@ your PATH. There is no behavior difference.)
                            runs, via the work-status skill. Read-only;
                            needs 'az login' and the azure-devops extension.
 
+  agentic-eng work <id-or-url> [--repo <path>] [--org <url>]
+                           Work on one ready work item: carries it from
+                           intake through an approved plan, implementation,
+                           acceptance verification, and a PR, via the
+                           pbi-delivery skill. Safe to say again any time
+                           ("work on PBI 12345"); it picks up wherever it
+                           left off, re-checking real Git state first.
+                           Reuses 'plan' for intake/context/planning;
+                           records (never fakes) a stage whose own
+                           capability isn't installed yet. Lower-level
+                           primitives (status/advance/list/...) exist under
+                           'agentic-eng deliver --help' for recovery, not
+                           day-to-day use.
+
 Less common/recovery commands:
   agentic-eng version     Show installed version and (if reachable) the latest available.
   agentic-eng rollback    Restore the previously installed release (works offline).
@@ -727,6 +741,55 @@ do_whereis() {
   bash "$script" status "$@"
 }
 
+show_deliver_help() {
+  cat <<'EOF'
+agentic-eng deliver: end-to-end PBI-to-PR delivery workflow (pbi-delivery skill)
+
+  agentic-eng deliver work        <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>] [--max-retries <n>]
+                                   The one command to use day to day (also
+                                   reachable directly as 'agentic-eng work').
+  agentic-eng deliver advance     <id-or-url> [--repo <path>] [--consumer-repo <path>] --stage <name> --outcome <success|failure|unavailable> [--reason <text>] [--evidence-file <path>] [--criterion "<n>=<verified|failed|unavailable>"]... [--pr-url <url>] [--force]
+  agentic-eng deliver status      <id-or-url> [--repo <path>] [--consumer-repo <path>] [--raw]
+  agentic-eng deliver list        [--repo <path>]
+
+Lower-level primitives 'work'/'advance' are built from, for recovery and
+inspection, not day-to-day use:
+  agentic-eng deliver begin       <id-or-url> [--repo <path>] [--consumer-repo <path>] [--org <url>] [--rubric <path>] [--max-retries <n>]
+  agentic-eng deliver resume      <id-or-url> [--repo <path>] [--consumer-repo <path>]
+  agentic-eng deliver reset-stage <id-or-url> [--repo <path>] [--consumer-repo <path>] --stage <name>
+
+--repo defaults to the current directory's enclosing git repository when
+omitted, same as 'plan'. Stages, fixed order: intake, context, planning,
+implementation, acceptance-verification, pr-creation. Requires
+'agentic-eng init' (or 'update') to have installed pbi-delivery (and, for
+intake/context/planning, solution-planning) first.
+EOF
+}
+
+# do_deliver: the only way an engineer reaches the pbi-delivery skill from
+# a terminal, same convention as do_plan/do_whereis. 'work' is also reachable
+# directly as 'agentic-eng work' (see ACTION dispatch below) since it's the
+# one subcommand meant for day-to-day use.
+do_deliver() {
+  local sub="${1:-}"
+  [ "$#" -gt 0 ] && shift
+  case "$sub" in
+    --help|-h|help|"") show_deliver_help; return 0 ;;
+  esac
+  # 'agentic-eng work --help' (sub=work, first remaining arg --help) wants
+  # help too, same as 'agentic-eng deliver --help' above.
+  case "${1:-}" in
+    --help|-h|help) show_deliver_help; return 0 ;;
+  esac
+  local script="$SKILLS_DIR/pbi-delivery/deliver-pbi.sh"
+  [ -f "$script" ] || fail "pbi-delivery is not installed at $script. Run 'agentic-eng init' (or 'agentic-eng update') first."
+  case "$sub" in
+    work|begin|status|advance|resume|reset-stage) plan_dispatch_with_repo "$script" "$sub" "$@" ;;
+    list) bash "$script" list "$@" ;;
+    *) fail "Unknown deliver command: $sub (see 'agentic-eng deliver --help')" ;;
+  esac
+}
+
 ACTION="${1:-}"
 [ "$#" -gt 0 ] && shift
 case "$ACTION" in
@@ -738,6 +801,8 @@ case "$ACTION" in
   uninstall) do_uninstall ;;
   plan) do_plan "$@" ;;
   whereis) do_whereis "$@" ;;
+  deliver) do_deliver "$@" ;;
+  work) do_deliver work "$@" ;;
   --help|-h|help|"") show_help ;;
   *) fail "Unknown command: $ACTION (see --help)" ;;
 esac

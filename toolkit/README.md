@@ -70,7 +70,48 @@ onto a workstation.
   pipeline runs and checks, through Azure DevOps's commit-compare API,
   whether the PR's merge commit is in each run. Read-only, and also
   reachable from a terminal as `agentic-eng whereis <id>`. It needs
-  `python3` as well as `az`. A
+  `python3` as well as `az`. Also contains `pbi-delivery` (PBI 298339,
+  Feature 298232: a reusable end-to-end delivery workflow, intake through
+  a PR, for one ready work item), with its own companion script
+  `deliver-pbi.sh`. intake/context/planning are never re-derived by
+  calling `work-intake.sh`/`repo-context.sh` directly; this skill only
+  ever shells out to the existing `solution-plan.sh` and reads its
+  drift-checked `show`/`gather` output, so there is still no second
+  intake or planning engine anywhere in this toolkit. implementation,
+  acceptance-verification, and PR creation have no engine here either
+  (the latter two are future capabilities owned by other Features): the
+  agent performs or attempts each directly and reports the real outcome
+  through `advance`, including `unavailable` for a capability that isn't
+  installed yet, rather than a faked success. It computes one branch name
+  per delivery, once, from the item's own type and title
+  (`feature/<id>-<slug>`, or `bugfix/<id>-<slug>` for a Bug), and
+  `implementation`'s own `advance --outcome success` refuses to record
+  from any other branch, or while the repository is dirty, without
+  `--force`. It never commits on the engineer's own behalf either, by
+  default (`auto_commit` starts `no`, only ever becomes `yes` once
+  `--commit` is passed to `work`/`begin`, and stays that way for the rest
+  of the delivery). `pr-creation`'s own `advance --outcome success` needs
+  `--evidence-file <path>` holding the PR's real title/description text
+  and refuses, without `--force`, unless that text actually references
+  the originating work item. That text is written using the same
+  mechanics the `pr-description` skill uses, spelled out directly in
+  SKILL.md rather than assumed available, since Kiro (unlike Claude Code)
+  has no guaranteed access to that skill. It stores lightweight stage
+  records under
+  `~/.kiro/.um-agentic-engineering/pbi-deliveries/<key>/delivery.txt`,
+  bounds retries per stage (`--max-retries`, default 3, blocking the
+  stage once exhausted until a deliberate `reset-stage`), and on every
+  call after the first re-checks the repository's actual Git history
+  against the commit recorded for `implementation`, cascading any
+  now-stale stage forward rather than trusting a record that no longer
+  matches reality. The engineer-facing surface is one command,
+  `work` (`agentic-eng work <id-or-url>`, or "work on PBI 12345" to the
+  agent directly): it auto-detects whether this is the first time or a
+  pickup after an interruption, so there is nothing to track or choose
+  between by hand. `begin`/`status`/`advance`/`resume`/`reset-stage`/
+  `list` are the primitives `work` is built from, for recovery and
+  inspection, also reachable from a terminal as
+  `agentic-eng deliver <subcommand>`. A
   skill's folder may also hold a companion deterministic script alongside
   its `SKILL.md` (see `repository-context/repo-context.sh` and
   `work-intake/work-intake.sh`) when its logic needs to be testable, not

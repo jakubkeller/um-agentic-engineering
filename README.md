@@ -24,7 +24,7 @@ for common failure recovery.
 
 ## Usage
 
-Once installed, all four skills are available from Kiro's chat in **any**
+Once installed, all six skills are available from Kiro's chat in **any**
 repository — nothing to import or configure per-repo:
 
 - `/repo-snapshot` — summarizes the current repo: branch, status, recent
@@ -101,13 +101,54 @@ repository — nothing to import or configure per-repo:
   (`--consumer-repo`, reusing `repository-context`'s own cross-repo `relate`
   check), producing one combined plan with affected components, ordering,
   and validation for both sides, never two arbitrary repositories.
+- `pbi-delivery`: say "work on PBI 12345" (or run `agentic-eng work
+  12345` from a terminal) and it carries that one ready work item through
+  intake, context, planning, implementation, acceptance verification, and
+  PR creation, in that order, reusing `solution-planning` alone for the
+  first three (never calling `work-intake`/`repository-context` itself).
+  The other three have no engine of their own here, acceptance
+  verification and PR creation are future capabilities owned by other
+  Features, so the agent performs or attempts each directly and reports
+  the real outcome (`success`/`failure`/`unavailable`) rather than a
+  faked one. Computes one branch name per delivery, once, from the item's
+  own type and title (`feature/<id>-<slug>`, or `bugfix/<id>-<slug>` for a
+  Bug), and refuses to record implementation as done from any other
+  branch, without `--force`, so work can never land somewhere other than
+  its own delivery's branch, or (without `--force`) while the repository
+  is still dirty, so implementation is only ever recorded against a real
+  commit. Never commits on the engineer's own behalf either, by default:
+  `auto_commit` starts `no` and only ever becomes `yes` once the engineer
+  passes `--commit`, remembered for the rest of that delivery. When a PR
+  is opened, its title/description are generated the same way the
+  `pr-description` skill does (the repo's own template, filled from the
+  real diff), and recording that stage as done is refused, without
+  `--force`, unless the PR's own text actually references the originating
+  work item. One command covers both starting and picking back up: it
+  auto-detects whether this item has been worked on before, and if so
+  re-checks the repository's actual Git history against what was recorded
+  before trusting any already-complete stage, so saying "work on it"
+  again after an interruption never repeats finished work or opens a
+  duplicate PR. Tracks per-stage retries with a bound. The engineer is
+  never expected to track or drive individual stages by hand; the agent
+  loops through them on its own, stopping only for the plan-approval gate,
+  a commit it isn't allowed to make itself, or a genuine blocker. `--repo`
+  defaults the same way `plan` does. The
+  lower-level primitives this is built from (`begin`/`status`/`advance`/
+  `resume`/`reset-stage`/`list`) exist under `agentic-eng deliver --help`
+  for recovery, not day-to-day use.
 
-All four skills are read-only against Azure DevOps and the repositories
-they examine (`install-hooks` only ever touches a repository's own local,
-untracked Git hooks, coexisting with any existing hook content such as
-Husky's rather than replacing it; `work-intake` only ever calls `az boards
+The first five skills above are read-only against Azure DevOps and the
+repositories they examine (`install-hooks` only ever touches a
+repository's own local, untracked Git hooks, coexisting with any existing
+hook content such as Husky's rather than replacing it; `work-intake` only
+ever calls `az boards
 work-item show`, never a write/update/create verb; `solution-planning`'s
 only write target anywhere is its own local plan-store directory).
+`pbi-delivery` is the one exception: by design, it drives real changes to
+the target repository (implementation, through the engineer/agent, and
+eventually a PR, through whatever PR-creation capability exists), gated on
+an engineer-approved plan first; this skill's own script still only ever
+writes to its local delivery-record directory.
 
 You shouldn't need to discover `repository-context` yourself the first
 time: a steering file (`toolkit/steering/repository-context-awareness.md`)
@@ -136,6 +177,10 @@ there yet, so the cache keeps catching up on its own after that.
   `work-intake.sh`.
 - `scripts/solution-planning-smoke-test.sh`: same, for the
   `solution-planning` skill's `solution-plan.sh`.
+- `scripts/work-status-smoke-test.sh`: same, for the `work-status` skill's
+  `work-status.sh`.
+- `scripts/pbi-delivery-smoke-test.sh`: same, for the `pbi-delivery`
+  skill's `deliver-pbi.sh`.
 - `docs/` — setup, troubleshooting, and the PBIs this toolkit was built from.
 
 ## Why
