@@ -44,7 +44,7 @@
 #                                                  Also computes this
 #                                                  delivery's one branch name,
 #                                                  once: feature/<id>-<slug>,
-#                                                  or fix/<id>-<slug> for a
+#                                                  or bugfix/<id>-<slug> for a
 #                                                  Bug, from the item's own
 #                                                  type and title, never
 #                                                  recomputed later. Records
@@ -219,7 +219,7 @@ from solution-plan.sh (never re-fetched directly); the other three are
 reported by the agent through `advance`.
 
 Branch naming: `work`/`begin` compute this delivery's one branch name once,
-feature/<id>-<slug>, or fix/<id>-<slug> for a Bug, printed as
+feature/<id>-<slug>, or bugfix/<id>-<slug> for a Bug, printed as
 `delivery:branch_name`. `advance --stage implementation --outcome success`
 refuses to record success from any other branch, or while the repository
 is dirty, without --force.
@@ -562,15 +562,15 @@ slugify() {
 
 # branch_name_for <work_item_type> <id> <title>: this skill's one branch
 # naming convention: feature/<id>-<slug> for everything except a Bug,
-# which gets fix/<id>-<slug>, so the branch name alone already says what
-# kind of change it carries. Called once per delivery, from the title/type
-# as first captured (see derive_intake_context_planning); never
+# which gets bugfix/<id>-<slug>, so the branch name alone already says
+# what kind of change it carries. Called once per delivery, from the
+# title/type as first captured (see derive_intake_context_planning); never
 # recomputed later just because the upstream title changed; that is
 # ordinary requirement drift, handled separately against planning.
 branch_name_for() {
   local wtype="$1" id="$2" title="$3" prefix="feature"
   case "$(printf '%s' "$wtype" | tr '[:upper:]' '[:lower:]')" in
-    *bug*) prefix="fix" ;;
+    *bug*) prefix="bugfix" ;;
   esac
   printf '%s/%s-%s' "$prefix" "$id" "$(slugify "$title")"
 }

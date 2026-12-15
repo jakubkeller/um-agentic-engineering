@@ -379,7 +379,7 @@ intake/context/planning as complete from an approved, executable plan and
 capturing the item's real Acceptance Criteria as individually tracked
 criteria, exactly once; computing this delivery's one branch name, once,
 from the item's own type and title (`feature/<id>-<slug>`, or
-`fix/<id>-<slug>` for a Bug, punctuation stripped from the slug);
+`bugfix/<id>-<slug>` for a Bug, punctuation stripped from the slug);
 `implementation` refusing to record `success` before planning (engineer
 approval) is complete, without `--force`, so code changes can never be
 recorded as begun ahead of approval; `advance --stage implementation

@@ -94,7 +94,7 @@ session; this skill does not sandbox or isolate that step.
    `delivery:branch_name` from `work`'s own output. This is this skill's
    one naming convention, computed once from the item's real type and
    title, never invented ad hoc per delivery: `feature/<id>-<slug>` for
-   everything except a Bug, which is `fix/<id>-<slug>`. Implement the
+   everything except a Bug, which is `bugfix/<id>-<slug>`. Implement the
    approved plan directly on that branch in the target repository, the
    same as any other engineering task in this session; there is no
    separate implementation engine to invoke.
@@ -228,7 +228,7 @@ session; this skill does not sandbox or isolate that step.
 - `delivery:next_stage`: the first stage, in order, not yet `complete`;
   `none` once every stage is.
 - `delivery:branch_name`: this delivery's one branch, computed once:
-  `feature/<id>-<slug>`, or `fix/<id>-<slug>` for a Bug. Create or check it
+  `feature/<id>-<slug>`, or `bugfix/<id>-<slug>` for a Bug. Create or check it
   out before implementing (step 4); `advance` refuses to record
   `implementation` success from any other branch, or from a dirty
   repository, without `--force`.

@@ -84,7 +84,7 @@ onto a workstation.
   through `advance`, including `unavailable` for a capability that isn't
   installed yet, rather than a faked success. It computes one branch name
   per delivery, once, from the item's own type and title
-  (`feature/<id>-<slug>`, or `fix/<id>-<slug>` for a Bug), and
+  (`feature/<id>-<slug>`, or `bugfix/<id>-<slug>` for a Bug), and
   `implementation`'s own `advance --outcome success` refuses to record
   from any other branch, or while the repository is dirty, without
   `--force`. It never commits on the engineer's own behalf either, by

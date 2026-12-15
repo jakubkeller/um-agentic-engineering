@@ -516,10 +516,10 @@ run_sp "$HOME6" record 9108 --repo "$REPO6" --org "$ORG" --content-file "$CONTEN
 run_sp "$HOME6" approve 9108 --repo "$REPO6" --org "$ORG"
 run "$HOME6" begin 9108 --repo "$REPO6" --org "$ORG"
 BRANCH_9108="$(field delivery:branch_name)"
-if [ "$BRANCH_9108" = "fix/9108-null-pointer-on-checkout" ]; then
-  ok "scenario 17: a Bug-typed item gets the fix/ prefix, with punctuation stripped from the slug"
+if [ "$BRANCH_9108" = "bugfix/9108-null-pointer-on-checkout" ]; then
+  ok "scenario 17: a Bug-typed item gets the bugfix/ prefix, with punctuation stripped from the slug"
 else
-  bad "scenario 17: expected fix/9108-null-pointer-on-checkout, got '$BRANCH_9108': $RUN_OUT"
+  bad "scenario 17: expected bugfix/9108-null-pointer-on-checkout, got '$BRANCH_9108': $RUN_OUT"
 fi
 
 #############################################################################

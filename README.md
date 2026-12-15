@@ -111,7 +111,7 @@ repository — nothing to import or configure per-repo:
   Features, so the agent performs or attempts each directly and reports
   the real outcome (`success`/`failure`/`unavailable`) rather than a
   faked one. Computes one branch name per delivery, once, from the item's
-  own type and title (`feature/<id>-<slug>`, or `fix/<id>-<slug>` for a
+  own type and title (`feature/<id>-<slug>`, or `bugfix/<id>-<slug>` for a
   Bug), and refuses to record implementation as done from any other
   branch, without `--force`, so work can never land somewhere other than
   its own delivery's branch, or (without `--force`) while the repository
